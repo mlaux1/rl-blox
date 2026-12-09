@@ -136,6 +136,9 @@ def _step(env, num_envs, episode_length, state, actions):
         new_state = jax.vmap(env.reset)(jax.random.split(reset_key, num_envs))
 
         def select(new, old):
+            if old.ndim == 0 or old.shape[0] != num_envs:
+                # shared buffers of MuJoCo Warp are not per environment
+                return old
             mask = done.reshape(done.shape + (1,) * (old.ndim - 1))
             return jnp.where(mask, new, old)
 
