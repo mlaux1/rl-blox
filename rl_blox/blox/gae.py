@@ -10,11 +10,16 @@ def compute_gae(
     values: jnp.ndarray,
     next_values: jnp.ndarray,
     terminations: jnp.ndarray,
+    truncations: jnp.ndarray,
     gamma: float = 0.99,
     lmbda: float = 0.95,
-    dones: jnp.ndarray | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Compute Generalized Advantage Estimation (GAE).
+
+    The inputs are the steps of one environment in temporal order. For
+    vectorized environments, vmap this function over the environments. The
+    end of the arrays ends the advantage recursion, and the last step
+    bootstraps from its next value unless it terminated.
 
     Parameters
     ----------
@@ -31,16 +36,16 @@ def compute_gae(
         Flags indicating episode termination per step. The value of the next
         observation is not used after a termination.
 
+    truncations : array, shape (n_steps,)
+        Flags indicating episode truncation per step, e.g., by a time limit.
+        The step still bootstraps from the value of its next observation.
+        Advantages are not accumulated across terminations or truncations.
+
     gamma : float, optional
         Discount factor for rewards.
 
     lmbda : float, optional
         Smoothing factor for bias-variance trade-off.
-
-    dones : array, shape (n_steps,), optional
-        Flags indicating the last step of an episode, e.g., because it
-        terminated or was truncated. Advantages are not accumulated across
-        these steps. Defaults to ``terminations``.
 
     Returns
     -------
@@ -50,8 +55,8 @@ def compute_gae(
     returns : array, shape (n_steps,)
         Computed returns per step.
     """
-    if dones is None:
-        dones = terminations
+    terminations = jnp.asarray(terminations, dtype=jnp.float32)
+    dones = jnp.logical_or(terminations, truncations).astype(jnp.float32)
 
     def calc_advantage_per_step(next_advantage, inputs):
         reward, value, next_value, termination, done = inputs

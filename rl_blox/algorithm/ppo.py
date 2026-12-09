@@ -14,6 +14,28 @@ from ..blox.gae import compute_gae
 from ..logging.logger import LoggerBase
 
 
+def _final_observation(next_obs, info: dict):
+    """Next observations with the final observation of finished episodes.
+
+    With the ``SAME_STEP`` autoreset mode, ``next_obs`` contains the first
+    observation of a new episode for environments that finished an episode.
+    Their final observation is in ``info["final_obs"]``.
+    """
+    if "final_obs" not in info:
+        return next_obs
+    mask = np.asarray(info["_final_obs"])
+    if not mask.any():
+        return next_obs
+    final_obs = info["final_obs"]
+    if isinstance(final_obs, np.ndarray) and final_obs.dtype == object:
+        true_next_obs = np.array(next_obs, copy=True)
+        for i in np.flatnonzero(mask):
+            true_next_obs[i] = final_obs[i]
+        return jnp.asarray(true_next_obs)
+    mask = jnp.asarray(mask).reshape((-1,) + (1,) * (jnp.ndim(next_obs) - 1))
+    return jnp.where(mask, final_obs, next_obs)
+
+
 def collect_trajectories(
     envs: gym.vector.VectorEnv,
     actor: StochasticPolicyBase,
@@ -34,7 +56,7 @@ def collect_trajectories(
     int,
 ]:
     """
-    Run and collect trajectories until at least `batch_size` steps are gathered.
+    Run and collect `batch_size` steps of each environment.
 
     Parameters
     ----------
@@ -47,7 +69,7 @@ def collect_trajectories(
     key : jnp.ndarray
         Random key.
     batch_size : int, optional
-        Minimum number of steps to collect.
+        Number of steps to collect per environment.
     logger : LoggerBase, optional
         Experiment Logger.
     last_observation : Any, optional
@@ -58,16 +80,19 @@ def collect_trajectories(
 
     Returns
     -------
-    observation : jnp.ndarray
+    observation : jnp.ndarray, shape (batch_size, n_envs, ...)
         Array of observations.
-    action : jnp.ndarray
+    action : jnp.ndarray, shape (batch_size, n_envs, ...)
         Actions taken per step.
-    reward : jnp.ndarray
+    reward : jnp.ndarray, shape (batch_size, n_envs)
         Array of rewards per step.
-    terminated : jnp.ndarray
+    terminated : jnp.ndarray, shape (batch_size, n_envs)
         Flags indicating episode termination per step.
-    next_value : jnp.ndarray
-        Array of predicted values for next steps per step.
+    truncated : jnp.ndarray, shape (batch_size, n_envs)
+        Flags indicating episode truncation per step.
+    next_value : jnp.ndarray, shape (batch_size, n_envs)
+        Array of predicted values for next steps per step. At the end of an
+        episode, this is the value of its final observation.
     last_observation
         Last observation produced by the environment. Used for running
         an environment over multiple calls of this function.
@@ -75,9 +100,10 @@ def collect_trajectories(
         Global step count
     """
 
-    observations, actions, rewards, terminated_arr, next_values = [
+    observations, actions, rewards, terminated_arr, truncated_arr = [
         [] for _ in range(5)
     ]
+    next_values = []
     obs = envs.reset()[0] if last_observation is None else last_observation
 
     subkeys = jax.random.split(key, batch_size)
@@ -87,47 +113,29 @@ def collect_trajectories(
             np.asarray(action)
         )
 
-        observations.append(obs[jnp.newaxis])
-        actions.append(action[jnp.newaxis])
-        rewards.append(reward[jnp.newaxis])
+        observations.append(obs)
+        actions.append(action)
+        rewards.append(reward)
 
-        obs = jnp.copy(next_obs)
         if logger is not None and "episode" in info:
-            finished_reward_len_obs = [
-                (r, l, o)
-                for r, l, o, f in zip(
-                    info["episode"]["r"],
-                    info["episode"]["l"],
-                    info["final_obs"],
-                    info["_episode"],
-                    strict=True,
-                )
-                if f
-            ]
-            for i, (r, l, o) in enumerate(finished_reward_len_obs):
-                global_step += int(l)
-                logger.record_stat("return", float(r), step=global_step)
-                logger.start_new_episode()
-                obs = obs.at[i].set(o)
+            for ret, length, f in zip(
+                info["episode"]["r"],
+                info["episode"]["l"],
+                info["_episode"],
+                strict=True,
+            ):
+                if f:
+                    global_step += int(length)
+                    logger.record_stat("return", float(ret), step=global_step)
+                    logger.start_new_episode()
 
-        next_value = critic(obs).flatten()
-        terminated_arr.append(terminated[jnp.newaxis])
-        next_values.append(next_value[jnp.newaxis])
+        # bootstrap from the final observation, not from the first
+        # observation of the next episode (SAME_STEP autoreset)
+        next_value = critic(_final_observation(next_obs, info)).flatten()
+        terminated_arr.append(terminated)
+        truncated_arr.append(truncated)
+        next_values.append(next_value)
         obs = next_obs
-
-    def reshape_batch(batch):
-        step_idx = 0
-        env_idx = 1
-        other_indices = tuple(range(2, batch.ndim))
-        return jnp.permute_dims(
-            batch, (env_idx, step_idx) + other_indices
-        ).reshape(-1, *batch.shape[2:])
-
-    observations = jnp.concat(observations, axis=0)
-    actions = jnp.concat(actions, axis=0)
-    rewards = jnp.concat(rewards, axis=0)
-    terminated_arr = jnp.concat(terminated_arr, axis=0)
-    next_values = jnp.concat(next_values, axis=0)
 
     return namedtuple(
         "PPO_Trajectory",
@@ -136,16 +144,18 @@ def collect_trajectories(
             "action",
             "reward",
             "terminated",
+            "truncated",
             "next_value",
             "last_observation",
             "global_step",
         ],
     )(
-        reshape_batch(observations),
-        reshape_batch(actions),
-        reshape_batch(rewards).squeeze(),
-        reshape_batch(terminated_arr).squeeze(),
-        reshape_batch(next_values).squeeze(),
+        jnp.stack(observations),
+        jnp.stack(actions),
+        jnp.asarray(np.stack(rewards)),
+        jnp.asarray(np.stack(terminated_arr)),
+        jnp.asarray(np.stack(truncated_arr)),
+        jnp.stack(next_values),
         obs,
         global_step,
     )
@@ -214,10 +224,14 @@ def update_ppo(
     action: jnp.ndarray,
     reward: jnp.ndarray,
     terminated: jnp.ndarray,
+    truncated: jnp.ndarray,
     next_value: jnp.ndarray,
     epochs: int = 1,
 ) -> jnp.ndarray:
     """Updates the PPO agent.
+
+    The advantages are computed per environment. All arrays have the layout
+    (n_steps, n_envs, ...) of :func:`collect_trajectories`.
 
     Arguments
     ---------
@@ -225,15 +239,17 @@ def update_ppo(
         The actor network
     critic : nnx.Module
         The critic network
-    observation : jnp.ndarray
+    observation : jnp.ndarray, shape (n_steps, n_envs, ...)
         Array of observations.
-    action : jnp.ndarray
+    action : jnp.ndarray, shape (n_steps, n_envs, ...)
         Actions taken per step.
-    reward : jnp.ndarray
+    reward : jnp.ndarray, shape (n_steps, n_envs)
         Array of rewards per step.
-    terminated : jnp.ndarray
+    terminated : jnp.ndarray, shape (n_steps, n_envs)
         Flags indicating episode termination per step.
-    next_value : jnp.ndarray
+    truncated : jnp.ndarray, shape (n_steps, n_envs)
+        Flags indicating episode truncation per step.
+    next_value : jnp.ndarray, shape (n_steps, n_envs)
         Array of predicted next_values per step.
     epochs : int, optional
         Number of training epochs.
@@ -243,9 +259,16 @@ def update_ppo(
     loss_val : jnp.ndarray
         Calculated loss.
     """
-    advs, returns = compute_gae(
-        reward, critic(observation).flatten(), next_value, terminated
+    n_steps, n_envs = reward.shape
+    observation = observation.reshape(n_steps * n_envs, *observation.shape[2:])
+    action = action.reshape(n_steps * n_envs, *action.shape[2:])
+    value = critic(observation).reshape(n_steps, n_envs)
+    # GAE per environment (in_axes=1), then flatten for the loss
+    advs, returns = jax.vmap(compute_gae, in_axes=(1, 1, 1, 1, 1), out_axes=1)(
+        reward, value, next_value, terminated, truncated
     )
+    advs = advs.reshape(-1)
+    returns = returns.reshape(-1)
     logp = actor.log_probability(observation, action)
     loss_grad_fn = nnx.value_and_grad(ppo_loss, argnums=(0, 1))
 
@@ -329,6 +352,7 @@ def train_ppo(
             action,
             reward,
             terminated,
+            truncated,
             next_value,
             last_observation,
             global_step,
@@ -352,6 +376,7 @@ def train_ppo(
             action,
             reward,
             terminated,
+            truncated,
             next_value,
             epochs,
         )
