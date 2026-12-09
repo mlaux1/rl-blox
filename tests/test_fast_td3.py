@@ -45,3 +45,30 @@ def test_fast_td3():
     action = result.policy(np.zeros((5, 3), dtype=np.float32))
     assert action.shape == (5, 1)
     assert np.all(np.abs(action) <= 2.0)
+
+
+def test_fast_td3_bfloat16():
+    import jax.numpy as jnp
+
+    envs = gym.make_vec(
+        "Pendulum-v1",
+        num_envs=2,
+        vectorization_mode="sync",
+        vector_kwargs={"autoreset_mode": gym.vector.AutoresetMode.SAME_STEP},
+    )
+    state = create_fast_td3_state(
+        envs,
+        policy_hidden_nodes=[16],
+        q_hidden_nodes=[32],
+        n_atoms=11,
+        compute_dtype=jnp.bfloat16,
+    )
+    result = train_fast_td3(
+        envs, *state, total_timesteps=40, batch_size=16, progress_bar=False
+    )
+    envs.close()
+    action = result.policy(np.zeros((3, 3), dtype=np.float32))
+    assert action.dtype == jnp.float32
+    logits1, _ = result.q(jnp.zeros((3, 3)), jnp.zeros((3, 1)))
+    assert logits1.dtype == jnp.float32
+    assert result.q.q1.output_layer.kernel[...].dtype == jnp.float32

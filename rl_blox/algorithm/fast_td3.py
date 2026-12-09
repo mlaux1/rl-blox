@@ -79,7 +79,8 @@ class FastTD3Actor(nnx.Module):
 
     def mu(self, normalized_observation: jnp.ndarray) -> jnp.ndarray:
         """Action in [-1, 1] for an already normalized observation."""
-        return jnp.tanh(self.policy_net(normalized_observation))
+        y = self.policy_net(normalized_observation)
+        return jnp.tanh(y.astype(jnp.float32))
 
     def to_env_action(self, action: jnp.ndarray) -> jnp.ndarray:
         """Scale an action from [-1, 1] to the action space."""
@@ -121,7 +122,10 @@ class DistributionalDoubleQNet(nnx.Module):
     ) -> tuple[jnp.ndarray, jnp.ndarray]:
         """Logits of both distributions."""
         x = jnp.concatenate((observation, action), axis=-1)
-        return self.q1(x), self.q2(x)
+        return (
+            self.q1(x).astype(jnp.float32),
+            self.q2(x).astype(jnp.float32),
+        )
 
     def values(
         self, observation: jnp.ndarray, action: jnp.ndarray
@@ -132,6 +136,24 @@ class DistributionalDoubleQNet(nnx.Module):
             categorical_value(jax.nn.softmax(logits1), self.v_min, self.v_max),
             categorical_value(jax.nn.softmax(logits2), self.v_min, self.v_max),
         )
+
+
+def set_compute_dtype(module: nnx.Module, dtype: jnp.dtype):
+    """Set the computation data type of all linear layers of a module.
+
+    Parameters remain in their data type and are cast for the computation.
+
+    Parameters
+    ----------
+    module : nnx.Module
+        Module that contains ``nnx.Linear`` layers.
+
+    dtype : dtype
+        Data type of the computation, e.g., ``jnp.bfloat16``.
+    """
+    for _, child in nnx.iter_graph(module):
+        if isinstance(child, nnx.Linear):
+            child.dtype = dtype
 
 
 def create_fast_td3_state(
@@ -147,6 +169,7 @@ def create_fast_td3_state(
     v_min: float = -10.0,
     v_max: float = 10.0,
     weight_decay: float = 0.1,
+    compute_dtype: jnp.dtype = jnp.float32,
     seed: int = 0,
 ) -> namedtuple:
     """Create components for FastTD3 with the default configuration.
@@ -192,6 +215,11 @@ def create_fast_td3_state(
     weight_decay : float, optional
         Weight decay of AdamW for actor and critic.
 
+    compute_dtype : dtype, optional
+        Data type for the computations of all linear layers, e.g.,
+        ``jnp.bfloat16`` for mixed precision. Parameters, observation
+        normalization, and network outputs stay float32.
+
     seed : int, optional
         Seed for the initialization of the networks.
 
@@ -226,6 +254,8 @@ def create_fast_td3_state(
         v_min,
         v_max,
     )
+    set_compute_dtype(policy, compute_dtype)
+    set_compute_dtype(q, compute_dtype)
     q_optimizer = nnx.Optimizer(
         q,
         optax.adamw(q_learning_rate, weight_decay=weight_decay),
