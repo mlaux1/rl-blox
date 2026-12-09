@@ -97,6 +97,7 @@ We currently provide implementations of the following algorithms:
 | DDPG | [link](https://arxiv.org/abs/1509.02971) |
 | PPO | [link](https://arxiv.org/abs/1707.06347) |
 | TD3 | [link](https://arxiv.org/pdf/1802.09477) |
+| FastTD3 | [link](https://arxiv.org/abs/2505.22642) |
 | SAC | [link](https://arxiv.org/abs/1801.01290) |
 | PETS | [link](https://arxiv.org/abs/1805.12114) |
 | LAP | [link](https://papers.neurips.cc/paper_files/paper/2020/file/a3bf6e4db673b6449c2f7d13ee6ec9c0-Paper.pdf) |

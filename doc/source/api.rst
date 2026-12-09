@@ -29,6 +29,7 @@ Algorithm Interface
    ddpg.train_ddpg
    td3.train_td3
    td3_lap.train_td3_lap
+   fast_td3.train_fast_td3
    td7.train_td7
    mrq.train_mrq
    sac.train_sac
@@ -56,6 +57,10 @@ Functional Blox
    ddpg.sample_actions
    ddpg.ddpg_update_actor
    td3.sample_target_actions
+   fast_td3.fast_td3_update
+   fast_td3.fast_td3_explore
+   fast_td3.fast_td3_critic_loss
+   fast_td3.fast_td3_actor_loss
    td7.td7_update_actor
    td7.deterministic_policy_gradient_loss_sale
    td7.td7_update_critic
@@ -87,6 +92,8 @@ Data Blox
    sac.EntropyCoefficient
    sac.EntropyControl
    pets.PETSMPCConfig
+   fast_td3.FastTD3Actor
+   fast_td3.DistributionalDoubleQNet
    pets.PETSMPCState
 
 
@@ -139,6 +146,11 @@ Functional Blox
    function_approximator.norm.avg_l1_norm
    replay_buffer.lap_priority
    replay_buffer.per_priority
+   parallel_replay_buffer.create_parallel_replay_buffer
+   parallel_replay_buffer.parallel_buffer_add
+   parallel_replay_buffer.parallel_buffer_sample
+   distributional.categorical_projection
+   distributional.categorical_value
    return_estimates.discounted_n_step_return
    gae.compute_gae
    rollout.pad_transitions
@@ -171,6 +183,8 @@ Data Blox
    replay_buffer.LAP
    replay_buffer.PrioritizedReplayBuffer
    replay_buffer.MultiTaskReplayBuffer
+   parallel_replay_buffer.ParallelReplayBuffer
+   normalization.EmpiricalNormalization
    function_approximator.mlp.MLP
    function_approximator.layer_norm_mlp.LayerNormMLP
    function_approximator.gaussian_mlp.GaussianMLP
