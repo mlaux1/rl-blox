@@ -53,6 +53,11 @@ class PlaygroundVectorEnv(gym.vector.VectorEnv):
         ``info["unstable"]`` marks it. Without this, MuJoCo's NaN states, e.g.,
         of HumanoidWalk under a learning policy, reach the replay buffer and
         make all networks NaN. Set to None to only check for non-finite values.
+
+    warp_warnings : bool, optional
+        Print MuJoCo Warp's warnings about overflows of solver iterations and
+        buffers. They are printed by every affected step and can produce
+        gigabytes of logs during training.
     """
 
     metadata = {
@@ -68,6 +73,7 @@ class PlaygroundVectorEnv(gym.vector.VectorEnv):
         config_overrides: dict[str, Any] | None = None,
         episode_length: int | None = None,
         obs_limit: float | None = 1e4,
+        warp_warnings: bool = False,
     ):
         from mujoco_playground import registry
 
@@ -76,6 +82,8 @@ class PlaygroundVectorEnv(gym.vector.VectorEnv):
             for k, v in config_overrides.items():
                 config[k] = v
         self.env = registry.load(env_name, config=config)
+        if not warp_warnings:
+            _disable_warp_warnings(self.env)
         self.obs_limit = obs_limit
         if not isinstance(self.env.observation_size, int):
             raise NotImplementedError(
@@ -134,6 +142,17 @@ def _reset(env, num_envs, key):
     return env_state, steps, key
 
 
+def _disable_warp_warnings(env):
+    """Turn off overflow warnings of MuJoCo Warp, no-op for other impls."""
+    model = env.mjx_model
+    impl = getattr(model.opt, "_impl", None)
+    if impl is None or not hasattr(impl, "warn_overflow"):
+        return
+    env._mjx_model = model.replace(
+        opt=model.opt.replace(_impl=impl.replace(warn_overflow=0))
+    )
+
+
 def _unstable(obs, reward, obs_limit):
     """Environments with a diverged simulation."""
     unstable = ~jnp.all(jnp.isfinite(obs), axis=-1) | ~jnp.isfinite(reward)
@@ -186,6 +205,7 @@ def make_playground_rollout(
     config_overrides: dict[str, Any] | None = None,
     episode_length: int | None = None,
     obs_limit: float | None = 1e4,
+    warp_warnings: bool = False,
 ):
     """Create a function that evaluates a policy for one episode per env.
 
@@ -207,6 +227,9 @@ def make_playground_rollout(
         An episode ends without further rewards when its simulation becomes
         unstable (see :class:`PlaygroundVectorEnv`).
 
+    warp_warnings : bool, optional
+        Print MuJoCo Warp's overflow warnings.
+
     Returns
     -------
     rollout : callable
@@ -224,6 +247,8 @@ def make_playground_rollout(
         for k, v in config_overrides.items():
             config[k] = v
     env = registry.load(env_name, config=config)
+    if not warp_warnings:
+        _disable_warp_warnings(env)
     if episode_length is None:
         episode_length = config.episode_length
 
