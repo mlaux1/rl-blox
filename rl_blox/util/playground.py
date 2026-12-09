@@ -44,6 +44,15 @@ class PlaygroundVectorEnv(gym.vector.VectorEnv):
 
     episode_length : int, optional
         Maximum number of steps per episode. Default: from the env config.
+
+    obs_limit : float, optional
+        The simulation of an environment counts as unstable if an observation
+        or reward is not finite or an observation component exceeds this
+        absolute value. Its episode terminates with reward 0, the final
+        observation is replaced by the last stable observation, and
+        ``info["unstable"]`` marks it. Without this, MuJoCo's NaN states, e.g.,
+        of HumanoidWalk under a learning policy, reach the replay buffer and
+        make all networks NaN. Set to None to only check for non-finite values.
     """
 
     metadata = {
@@ -58,6 +67,7 @@ class PlaygroundVectorEnv(gym.vector.VectorEnv):
         seed: int = 0,
         config_overrides: dict[str, Any] | None = None,
         episode_length: int | None = None,
+        obs_limit: float | None = 1e4,
     ):
         from mujoco_playground import registry
 
@@ -66,6 +76,7 @@ class PlaygroundVectorEnv(gym.vector.VectorEnv):
             for k, v in config_overrides.items():
                 config[k] = v
         self.env = registry.load(env_name, config=config)
+        self.obs_limit = obs_limit
         if not isinstance(self.env.observation_size, int):
             raise NotImplementedError(
                 "Only environments with array observations are supported."
@@ -93,8 +104,7 @@ class PlaygroundVectorEnv(gym.vector.VectorEnv):
 
         self._reset_fn = jax.jit(partial(_reset, self.env, num_envs))
         self._step_fn = jax.jit(
-            partial(_step, self.env, num_envs, self.episode_length),
-            donate_argnums=0,
+            partial(_step, self.env, num_envs, self.episode_length, obs_limit),
         )
         self._key = jax.random.PRNGKey(seed)
         self._state = None
@@ -108,8 +118,12 @@ class PlaygroundVectorEnv(gym.vector.VectorEnv):
 
     def step(self, actions):
         self._state, out = self._step_fn(self._state, jnp.asarray(actions))
-        obs, reward, terminated, truncated, final_obs = out
-        info = {"final_obs": final_obs, "_final_obs": terminated | truncated}
+        obs, reward, terminated, truncated, final_obs, unstable = out
+        info = {
+            "final_obs": final_obs,
+            "_final_obs": terminated | truncated,
+            "unstable": unstable,
+        }
         return obs, reward, terminated, truncated, info
 
 
@@ -120,15 +134,25 @@ def _reset(env, num_envs, key):
     return env_state, steps, key
 
 
-def _step(env, num_envs, episode_length, state, actions):
+def _unstable(obs, reward, obs_limit):
+    """Environments with a diverged simulation."""
+    unstable = ~jnp.all(jnp.isfinite(obs), axis=-1) | ~jnp.isfinite(reward)
+    if obs_limit is not None:
+        unstable = unstable | jnp.any(jnp.abs(obs) > obs_limit, axis=-1)
+    return unstable
+
+
+def _step(env, num_envs, episode_length, obs_limit, state, actions):
     env_state, steps, key = state
+    last_obs = env_state.obs
     env_state = jax.vmap(env.step)(env_state, actions)
     steps = steps + 1
-    terminated = env_state.done > 0.5
+    unstable = _unstable(env_state.obs, env_state.reward, obs_limit)
+    terminated = (env_state.done > 0.5) | unstable
     truncated = (steps >= episode_length) & ~terminated
     done = terminated | truncated
-    final_obs = env_state.obs
-    reward = env_state.reward
+    final_obs = jnp.where(unstable[:, None], last_obs, env_state.obs)
+    reward = jnp.where(unstable, 0.0, env_state.reward)
 
     key, reset_key = jax.random.split(key)
 
@@ -152,6 +176,7 @@ def _step(env, num_envs, episode_length, state, actions):
         terminated,
         truncated,
         final_obs,
+        unstable,
     )
 
 
@@ -160,6 +185,7 @@ def make_playground_rollout(
     num_envs: int,
     config_overrides: dict[str, Any] | None = None,
     episode_length: int | None = None,
+    obs_limit: float | None = 1e4,
 ):
     """Create a function that evaluates a policy for one episode per env.
 
@@ -176,6 +202,10 @@ def make_playground_rollout(
 
     episode_length : int, optional
         Number of steps per episode. Default: from the env config.
+
+    obs_limit : float, optional
+        An episode ends without further rewards when its simulation becomes
+        unstable (see :class:`PlaygroundVectorEnv`).
 
     Returns
     -------
@@ -204,7 +234,9 @@ def make_playground_rollout(
     @nnx.jit
     def step(policy, env_state, ret, alive):
         env_state = jax.vmap(env.step)(env_state, policy(env_state.obs))
-        ret = ret + alive * env_state.reward
+        unstable = _unstable(env_state.obs, env_state.reward, obs_limit)
+        alive = alive * (1.0 - unstable)
+        ret = ret + jnp.where(alive > 0.0, env_state.reward, 0.0)
         alive = alive * (1.0 - env_state.done)
         return env_state, ret, alive
 
