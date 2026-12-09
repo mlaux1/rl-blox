@@ -9,7 +9,6 @@ from numpy.testing import assert_allclose, assert_array_equal
 from rl_blox.algorithm.ppo import collect_trajectories, train_ppo
 from rl_blox.blox.function_approximator.mlp import MLP
 from rl_blox.blox.function_approximator.policy_head import SoftmaxPolicy
-from rl_blox.blox.gae import compute_gae
 
 
 def test_ppo(cart_pole_envs):
@@ -59,7 +58,7 @@ def _critic(obs):
     return 10.0 * obs[:, :1] + obs[:, 1:2] + 3.0 * obs[:, 2:3]
 
 
-def test_collect_trajectories_episode_and_segment_ends():
+def test_collect_trajectories_episode_ends():
     envs = gym.make_vec(
         "Pendulum-v1",
         num_envs=2,
@@ -78,37 +77,20 @@ def test_collect_trajectories_episode_and_segment_ends():
     )
     envs.close()
 
-    n_steps = 5
-    done = np.asarray(traj.done).reshape(2, n_steps)
-    terminated = np.asarray(traj.terminated).reshape(2, n_steps)
-    # truncation after 3 steps and end of each env's segment
-    assert_array_equal(done, [[0, 0, 1, 0, 1], [0, 0, 1, 0, 1]])
-    assert not terminated.any()
+    # layout (n_steps, n_envs), flags as the environments give them
+    assert traj.reward.shape == (5, 2)
+    assert_array_equal(traj.truncated, [[0, 0], [0, 0], [1, 1], [0, 0], [0, 0]])
+    assert not np.asarray(traj.terminated).any()
 
     # the value at the truncation is the one of the final observation, not of
     # the first observation of the next episode (stored at index 3)
-    observation = np.asarray(traj.observation).reshape(2, n_steps, 3)
-    next_value = np.asarray(traj.next_value).reshape(2, n_steps)
-    first_obs_of_next_episode = observation[:, 3]
+    observation = np.asarray(traj.observation)
+    next_value = np.asarray(traj.next_value)
+    first_obs_of_next_episode = observation[3]
     assert not np.allclose(
-        next_value[:, 2], np.asarray(_critic(first_obs_of_next_episode))[:, 0]
+        next_value[2], np.asarray(_critic(first_obs_of_next_episode))[:, 0]
     )
     # within an episode, the next value is the value of the next observation
     assert_allclose(
-        next_value[:, 0],
-        np.asarray(_critic(observation[:, 1]))[:, 0],
-        rtol=1e-5,
+        next_value[0], np.asarray(_critic(observation[1]))[:, 0], rtol=1e-5
     )
-
-
-def test_gae_does_not_leak_between_environments():
-    # flattened env-major layout as produced by collect_trajectories
-    rewards = jnp.array([0.0, 0.0, 100.0, 100.0])
-    values = jnp.zeros(4)
-    next_values = jnp.zeros(4)
-    terminated = jnp.zeros(4)
-    done = jnp.array([0.0, 1.0, 0.0, 1.0])  # segment ends of env 0 and 1
-    advantages, _ = compute_gae(
-        rewards, values, next_values, terminated, dones=done
-    )
-    assert_allclose(advantages[:2], [0.0, 0.0])

@@ -51,8 +51,9 @@ def plr_score(
     """
     padded, mask = pad_transitions(transitions)
     n_steps = int(np.sum(mask))
-    dones = padded.termination | padded.truncation | ~mask
-    dones[n_steps - 1] = True
+    # padding and the last collected step end the advantage recursion
+    truncations = padded.truncation | ~mask
+    truncations[n_steps - 1] = True
 
     values = value_function(jnp.asarray(padded.observation))
     next_values = value_function(jnp.asarray(padded.next_observation))
@@ -61,9 +62,9 @@ def plr_score(
         values,
         next_values,
         jnp.asarray(padded.termination),
+        jnp.asarray(truncations),
         gamma,
         gae_lambda,
-        dones=jnp.asarray(dones),
     )
     return float(jnp.mean(jnp.abs(advantages[:n_steps])))
 

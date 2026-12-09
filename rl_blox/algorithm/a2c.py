@@ -331,6 +331,7 @@ def prepare_a2c_batch(
     actions = jnp.asarray(rollout_buffer.buffer["actions"])
     rewards = jnp.asarray(rollout_buffer.buffer["rewards"])
     terminations = jnp.asarray(rollout_buffer.buffer["terminations"])
+    truncations = jnp.asarray(rollout_buffer.buffer["truncations"])
 
     T, N = obs.shape[:2]
 
@@ -344,11 +345,11 @@ def prepare_a2c_batch(
 
     all_next_values = jnp.concatenate([values[1:], bootstrap_expanded], axis=0)
 
-    def get_gae_for_env(rewards, vals, next_val, terms):
-        return compute_gae(rewards, vals, next_val, terms, gamma, lmbda)
+    def get_gae_for_env(rewards, vals, next_val, terms, truncs):
+        return compute_gae(rewards, vals, next_val, terms, truncs, gamma, lmbda)
 
-    gae_result = jax.vmap(get_gae_for_env, in_axes=(1, 1, 1, 1))(
-        rewards, values, all_next_values, terminations
+    gae_result = jax.vmap(get_gae_for_env, in_axes=(1, 1, 1, 1, 1))(
+        rewards, values, all_next_values, terminations, truncations
     )
 
     advantages = gae_result.advantages.T
