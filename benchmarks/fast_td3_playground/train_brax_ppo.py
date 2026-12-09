@@ -29,6 +29,8 @@ from common import ENV_OVERRIDES, NUM_EVAL_ENVS, write_json  # noqa: E402
 from mujoco_playground import registry, wrapper  # noqa: E402
 from mujoco_playground.config import dm_control_suite_params  # noqa: E402
 
+from rl_blox.util.playground import _disable_warp_warnings  # noqa: E402
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -41,9 +43,12 @@ def main():
         help="default: Playground's tuned value (60M)",
     )
     parser.add_argument("--num-evals", type=int, default=41)
-    parser.add_argument("--lr-schedule", default=None,
-                        choices=[None, "ADAPTIVE_KL"],
-                        help="Brax learning rate schedule (default: none)")
+    parser.add_argument(
+        "--lr-schedule",
+        default=None,
+        choices=[None, "ADAPTIVE_KL"],
+        help="Brax learning rate schedule (default: none)",
+    )
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
@@ -51,6 +56,9 @@ def main():
     for k, v in ENV_OVERRIDES.get(args.env, {}).items():
         env_config[k] = v
     env = registry.load(args.env, config=env_config)
+    # MuJoCo Warp prints a warning for every step that hits its solver
+    # iteration limit, which produces gigabytes of logs on humanoids
+    _disable_warp_warnings(env)
 
     params = dm_control_suite_params.brax_ppo_config(args.env)
     if args.total_timesteps is not None:
