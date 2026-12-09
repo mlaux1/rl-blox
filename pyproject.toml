@@ -60,6 +60,9 @@ examples = [
     "matplotlib",
     "metaworld>=3.0",
 ]
+playground = [
+    "playground==0.2.0",
+]
 doc = [
     "sphinx",
     "pydata-sphinx-theme",
