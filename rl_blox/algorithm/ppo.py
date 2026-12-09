@@ -14,6 +14,28 @@ from ..blox.gae import compute_gae
 from ..logging.logger import LoggerBase
 
 
+def _final_observation(next_obs, info: dict):
+    """Next observations with the final observation of finished episodes.
+
+    With the ``SAME_STEP`` autoreset mode, ``next_obs`` contains the first
+    observation of a new episode for environments that finished an episode.
+    Their final observation is in ``info["final_obs"]``.
+    """
+    if "final_obs" not in info:
+        return next_obs
+    mask = np.asarray(info["_final_obs"])
+    if not mask.any():
+        return next_obs
+    final_obs = info["final_obs"]
+    if isinstance(final_obs, np.ndarray) and final_obs.dtype == object:
+        true_next_obs = np.array(next_obs, copy=True)
+        for i in np.flatnonzero(mask):
+            true_next_obs[i] = final_obs[i]
+        return jnp.asarray(true_next_obs)
+    mask = jnp.asarray(mask).reshape((-1,) + (1,) * (jnp.ndim(next_obs) - 1))
+    return jnp.where(mask, final_obs, next_obs)
+
+
 def collect_trajectories(
     envs: gym.vector.VectorEnv,
     actor: StochasticPolicyBase,
@@ -66,8 +88,13 @@ def collect_trajectories(
         Array of rewards per step.
     terminated : jnp.ndarray
         Flags indicating episode termination per step.
+    done : jnp.ndarray
+        Flags indicating the last step of an episode (termination or
+        truncation) or of an environment's rollout segment. Advantages must
+        not be accumulated across these steps.
     next_value : jnp.ndarray
-        Array of predicted values for next steps per step.
+        Array of predicted values for next steps per step. At the end of an
+        episode, this is the value of its final observation.
     last_observation
         Last observation produced by the environment. Used for running
         an environment over multiple calls of this function.
@@ -75,8 +102,8 @@ def collect_trajectories(
         Global step count
     """
 
-    observations, actions, rewards, terminated_arr, next_values = [
-        [] for _ in range(5)
+    observations, actions, rewards, terminated_arr, dones, next_values = [
+        [] for _ in range(6)
     ]
     obs = envs.reset()[0] if last_observation is None else last_observation
 
@@ -91,27 +118,26 @@ def collect_trajectories(
         actions.append(action[jnp.newaxis])
         rewards.append(reward[jnp.newaxis])
 
-        obs = jnp.copy(next_obs)
         if logger is not None and "episode" in info:
-            finished_reward_len_obs = [
-                (r, l, o)
-                for r, l, o, f in zip(
-                    info["episode"]["r"],
-                    info["episode"]["l"],
-                    info["final_obs"],
-                    info["_episode"],
-                    strict=True,
-                )
-                if f
-            ]
-            for i, (r, l, o) in enumerate(finished_reward_len_obs):
-                global_step += int(l)
-                logger.record_stat("return", float(r), step=global_step)
-                logger.start_new_episode()
-                obs = obs.at[i].set(o)
+            for ret, length, f in zip(
+                info["episode"]["r"],
+                info["episode"]["l"],
+                info["_episode"],
+                strict=True,
+            ):
+                if f:
+                    global_step += int(length)
+                    logger.record_stat("return", float(ret), step=global_step)
+                    logger.start_new_episode()
 
-        next_value = critic(obs).flatten()
+        # bootstrap from the final observation, not from the first
+        # observation of the next episode (SAME_STEP autoreset)
+        next_value = critic(_final_observation(next_obs, info)).flatten()
+        done = np.logical_or(terminated, truncated)
+        if i == batch_size - 1:  # end of each environment's segment
+            done = np.ones_like(done)
         terminated_arr.append(terminated[jnp.newaxis])
+        dones.append(jnp.asarray(done)[jnp.newaxis])
         next_values.append(next_value[jnp.newaxis])
         obs = next_obs
 
@@ -127,6 +153,7 @@ def collect_trajectories(
     actions = jnp.concat(actions, axis=0)
     rewards = jnp.concat(rewards, axis=0)
     terminated_arr = jnp.concat(terminated_arr, axis=0)
+    dones = jnp.concat(dones, axis=0)
     next_values = jnp.concat(next_values, axis=0)
 
     return namedtuple(
@@ -136,6 +163,7 @@ def collect_trajectories(
             "action",
             "reward",
             "terminated",
+            "done",
             "next_value",
             "last_observation",
             "global_step",
@@ -145,6 +173,7 @@ def collect_trajectories(
         reshape_batch(actions),
         reshape_batch(rewards).squeeze(),
         reshape_batch(terminated_arr).squeeze(),
+        reshape_batch(dones).squeeze(),
         reshape_batch(next_values).squeeze(),
         obs,
         global_step,
@@ -216,6 +245,7 @@ def update_ppo(
     terminated: jnp.ndarray,
     next_value: jnp.ndarray,
     epochs: int = 1,
+    done: jnp.ndarray | None = None,
 ) -> jnp.ndarray:
     """Updates the PPO agent.
 
@@ -237,6 +267,10 @@ def update_ppo(
         Array of predicted next_values per step.
     epochs : int, optional
         Number of training epochs.
+    done : jnp.ndarray, optional
+        Flags indicating the last step of an episode or of an environment's
+        rollout segment. Advantages are not accumulated across these steps.
+        Defaults to ``terminated``.
 
     Returns
     -------
@@ -244,7 +278,11 @@ def update_ppo(
         Calculated loss.
     """
     advs, returns = compute_gae(
-        reward, critic(observation).flatten(), next_value, terminated
+        reward,
+        critic(observation).flatten(),
+        next_value,
+        terminated,
+        dones=done,
     )
     logp = actor.log_probability(observation, action)
     loss_grad_fn = nnx.value_and_grad(ppo_loss, argnums=(0, 1))
@@ -329,6 +367,7 @@ def train_ppo(
             action,
             reward,
             terminated,
+            done,
             next_value,
             last_observation,
             global_step,
@@ -354,6 +393,7 @@ def train_ppo(
             terminated,
             next_value,
             epochs,
+            done,
         )
 
         if logger is not None:
