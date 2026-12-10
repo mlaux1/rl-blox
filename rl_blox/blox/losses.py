@@ -18,10 +18,10 @@ def masked_mse_loss(
 
     Parameters
     ----------
-    predictions : array, shape (n_samples, n_features)
+    predictions : array, shape (n_samples,) or (n_samples, n_features)
         Predicted values.
 
-    targets : array, shape (n_samples, n_features)
+    targets : array, shape (n_samples,) or (n_samples, n_features)
         Target values.
 
     mask : array, shape (n_samples,)
@@ -32,10 +32,12 @@ def masked_mse_loss(
     loss : float
         Masked mean squared error loss.
     """
-    return jnp.mean(
-        optax.squared_error(predictions=predictions, targets=targets)
-        * mask[:, jnp.newaxis]
+    squared_error = optax.squared_error(
+        predictions=predictions, targets=targets
     )
+    # broadcast mask over the feature dimension only, not over samples
+    mask = mask.reshape(mask.shape + (1,) * (squared_error.ndim - 1))
+    return jnp.mean(squared_error * mask)
 
 
 def stochastic_policy_gradient_pseudo_loss(
