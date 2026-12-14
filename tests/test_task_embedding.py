@@ -101,6 +101,17 @@ def test_invalid_task_ids_raise(task_id):
         task_embedding(observations)
 
 
+@pytest.mark.parametrize("task_id", [-1.0, N_TASKS])
+def test_invalid_task_ids_give_nan_in_jit(task_id):
+    task_embedding = TaskEmbedding(N_TASKS, 4, nnx.Rngs(0))
+    observations = make_observations([0, task_id])
+
+    embedding = nnx.jit(lambda m, x: m.embed(x))(task_embedding, observations)
+
+    assert np.all(np.isfinite(embedding[0]))
+    assert np.all(np.isnan(embedding[1]))
+
+
 def test_single_task_with_unbatched_observation():
     task_embedding = TaskEmbedding(1, 4, nnx.Rngs(0))
 

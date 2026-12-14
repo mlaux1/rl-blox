@@ -182,6 +182,10 @@ class TaskEmbedding(nnx.Module):
     def embed(self, observation: jnp.ndarray) -> jnp.ndarray:
         """Returns the embedding of the task of each observation.
 
+        Outside of jit, invalid task IDs raise a ValueError. Inside of jit,
+        they can't be checked: task IDs outside of [0, n_tasks) give NaN, and
+        fractional task IDs are rounded.
+
         Parameters
         ----------
         observation : array, shape (..., n_features)
@@ -193,7 +197,10 @@ class TaskEmbedding(nnx.Module):
             Task embeddings with a norm of at most max_norm.
         """
         embeddings = self.task_embeddings[...]
-        task_id = _task_ids(observation, embeddings.shape[0])
+        n_tasks = embeddings.shape[0]
+        task_id = _task_ids(observation, n_tasks)
+        # Out-of-range indices give NaN, but negative indices would wrap
+        task_id = jnp.where(task_id < 0, n_tasks, task_id)
         return clip_embedding_norm(
             jnp.take(embeddings, task_id, axis=0), self.max_norm
         )
