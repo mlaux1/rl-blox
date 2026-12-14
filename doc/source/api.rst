@@ -170,6 +170,7 @@ Data Blox
    embedding.model_based_encoder.ModelBasedEncoder
    embedding.model_based_encoder.DeterministicPolicyWithEncoder
    embedding.task_embedding.MTMLPQNetwork
+   embedding.task_embedding.ModelBasedMTEncoder
    checkpointing.CheckpointState
    replay_buffer.ReplayBuffer
    replay_buffer.LAP
