@@ -97,7 +97,9 @@ def create_q_net(seed):
 def create_optimizer(q_net):
     tx = optax.adam(0.003)
     if not context_in_observation:
-        tx = optax.chain(tx, limit_task_embedding_norm())
+        tx = optax.chain(
+            tx, limit_task_embedding_norm(q_net.layers[0].max_norm)
+        )
     return nnx.Optimizer(q_net, tx, wrt=nnx.Param)
 
 

@@ -114,6 +114,40 @@ def test_invalid_task_ids_give_nan_in_jit(task_id):
     assert np.all(np.isnan(embedding[1]))
 
 
+def test_captured_observations_in_jit():
+    task_embedding = TaskEmbedding(N_TASKS, 4, nnx.Rngs(0))
+    observations = np.asarray(make_observations([0, 2, 0.5]))
+
+    # The NumPy observations are constants, not arguments
+    embedding = nnx.jit(lambda m: m.embed(observations))(task_embedding)
+
+    assert_allclose(
+        embedding[:2], task_embedding.embed(observations[:2]), rtol=1e-6
+    )
+    assert np.all(np.isnan(embedding[2]))
+
+
+@pytest.mark.parametrize("max_norm", [0.0, np.inf])
+def test_finite_gradients_for_extreme_norm_limits(max_norm):
+    task_embedding = TaskEmbedding(N_TASKS, 4, nnx.Rngs(0), max_norm=max_norm)
+    # A long, a zero, and a short embedding
+    table = jnp.array(
+        [[3.0, 4.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.3, 0.4]]
+    )
+    task_embedding.task_embeddings[...] = table
+    observations = make_observations([0, 1, 2])
+
+    def loss(task_embedding):
+        return jnp.sum(task_embedding(observations))
+
+    grads = nnx.grad(loss)(task_embedding)
+
+    assert all(np.all(np.isfinite(leaf)) for leaf in jax.tree.leaves(grads))
+    # Without a limit, the embeddings stay; with a limit of 0, they vanish
+    expected = table if max_norm > 0 else jnp.zeros_like(table)
+    assert_allclose(task_embedding.embed(observations), expected, atol=1e-6)
+
+
 def test_single_task_with_unbatched_observation():
     task_embedding = TaskEmbedding(1, 4, nnx.Rngs(0))
 
@@ -138,7 +172,7 @@ def test_target_matches_online_after_hard_update():
     q_target_net = nnx.clone(q_net)
     optimizer = nnx.Optimizer(
         q_net,
-        optax.chain(optax.sgd(0.1), limit_task_embedding_norm()),
+        optax.chain(optax.sgd(0.1), limit_task_embedding_norm(1.0)),
         wrt=nnx.Param,
     )
     observations = make_observations(np.arange(N_TASKS).repeat(2))
@@ -155,7 +189,7 @@ def test_limit_task_embedding_norm():
     q_nets = []
     for tx in (
         optax.sgd(10.0),
-        optax.chain(optax.sgd(10.0), limit_task_embedding_norm()),
+        optax.chain(optax.sgd(10.0), limit_task_embedding_norm(1.0)),
     ):
         q_net = make_q_net()
         sgd_step(nnx.Optimizer(q_net, tx, wrt=nnx.Param), q_net, observations)
@@ -181,7 +215,7 @@ def test_limit_task_embedding_norm():
 def test_limit_task_embedding_norm_with_split_parameters():
     # Parameters from nnx.split instead of nnx.Optimizer
     graphdef, params = nnx.split(make_q_net(), nnx.Param)
-    tx = optax.chain(optax.sgd(100.0), limit_task_embedding_norm())
+    tx = optax.chain(optax.sgd(100.0), limit_task_embedding_norm(1.0))
     grads = jax.tree.map(lambda param: -jnp.ones_like(param), params)
 
     updates, _ = tx.update(grads, tx.init(params), params)
@@ -191,7 +225,7 @@ def test_limit_task_embedding_norm_with_split_parameters():
 
 
 def test_limit_task_embedding_norm_requires_parameters():
-    tx = limit_task_embedding_norm()
+    tx = limit_task_embedding_norm(1.0)
     updates = {"task_embeddings": jnp.ones((2, 3))}
     with pytest.raises(ValueError, match="requires the parameters"):
         tx.update(updates, tx.init(updates))
@@ -237,7 +271,7 @@ def test_ddqn_with_task_embedding_under_uts():
     initial_embedding = q_net.layers[0].task_embeddings[...]
     optimizer = nnx.Optimizer(
         q_net,
-        optax.chain(optax.adam(1e-2), limit_task_embedding_norm()),
+        optax.chain(optax.adam(1e-2), limit_task_embedding_norm(1.0)),
         wrt=nnx.Param,
     )
     replay_buffer = MultiTaskReplayBuffer(
@@ -322,7 +356,7 @@ def test_encoder_target_matches_online_after_hard_update():
     encoder_target = nnx.clone(encoder)
     optimizer = nnx.Optimizer(
         encoder,
-        optax.chain(optax.sgd(0.1), limit_task_embedding_norm()),
+        optax.chain(optax.sgd(0.1), limit_task_embedding_norm(1.0)),
         wrt=nnx.Param,
     )
     observations = make_observations(np.arange(N_TASKS).repeat(2))

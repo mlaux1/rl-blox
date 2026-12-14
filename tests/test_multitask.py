@@ -351,10 +351,9 @@ def test_discrete_task_set_prepends_context(kwargs, first_entries):
         assert obs[0] == first_entry
 
 
-def test_discrete_task_set_without_context_ignores_context_option():
-    task_set = make_gravity_task_set(context_aware=False, context="task_id")
-
-    assert task_set.get_task(1).reset(seed=0)[0].shape == (3,)
+def test_discrete_task_set_rejects_task_id_without_context_aware():
+    with pytest.raises(ValueError, match="requires context_aware"):
+        make_gravity_task_set(context_aware=False, context="task_id")
 
 
 def test_discrete_task_set_rejects_unknown_context():

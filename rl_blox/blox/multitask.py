@@ -282,11 +282,12 @@ class DiscreteTaskSet:
         Information about the task that is prepended to the observations if
         ``context_aware`` is True: 'parameters' for the context of the task,
         'task_id' for the index of the task, see :func:`task_id_observation`.
+        'task_id' requires ``context_aware``.
 
     Raises
     ------
     ValueError
-        If ``context`` is invalid.
+        If ``context`` is invalid, or 'task_id' without ``context_aware``.
     """
 
     def __init__(
@@ -299,6 +300,8 @@ class DiscreteTaskSet:
     ):
         if context not in ("parameters", "task_id"):
             raise ValueError(f"Unknown context: {context}")
+        if context == "task_id" and not context_aware:
+            raise ValueError("context='task_id' requires context_aware=True.")
         self.base_env = base_env
         self.contexts = contexts
         self.context_aware = context_aware

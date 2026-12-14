@@ -22,7 +22,7 @@ def clip_embedding_norm(embedding: jnp.ndarray, max_norm: float) -> jnp.ndarray:
 
     Like in ``torch.nn.Embedding`` with ``max_norm``, embeddings with a larger
     norm are scaled by ``max_norm / (norm + 1e-7)``. The gradient is finite,
-    also for zero embeddings.
+    also for zero embeddings and for a max_norm of 0 or infinity.
 
     Parameters
     ----------
@@ -43,25 +43,25 @@ def clip_embedding_norm(embedding: jnp.ndarray, max_norm: float) -> jnp.ndarray:
 def _norm_scale(embedding: jnp.ndarray, max_norm: float) -> jnp.ndarray:
     squared_norm = jnp.sum(jnp.square(embedding), axis=-1, keepdims=True)
     too_long = squared_norm > max_norm**2
-    # The maximum avoids the infinite gradient of the square root at 0
-    norm = jnp.sqrt(jnp.maximum(squared_norm, max_norm**2))
-    return jnp.where(too_long, max_norm / (norm + 1e-7), 1.0)
+    # Safe values within the limit keep the gradient of the branch that
+    # jnp.where does not select finite, also for a max_norm of 0 or inf
+    norm = jnp.sqrt(jnp.where(too_long, squared_norm, 1.0))
+    limit = jnp.where(too_long, max_norm, 1.0)
+    return jnp.where(too_long, limit / (norm + 1e-7), 1.0)
 
 
-def limit_task_embedding_norm(
-    max_norm: float = 1.0,
-) -> optax.GradientTransformation:
+def limit_task_embedding_norm(max_norm: float) -> optax.GradientTransformation:
     """Limits the norm of the task embeddings after each optimizer step.
 
     Chain this transformation after the optimizer of a module that contains
     a :class:`TaskEmbedding`, e.g., ``optax.chain(optax.adam(1e-3),
-    limit_task_embedding_norm())``. After each step, task embeddings with a
-    norm above max_norm are scaled down to max_norm like in
+    limit_task_embedding_norm(max_norm))``. After each step, task embeddings
+    with a norm above max_norm are scaled down to max_norm like in
     :func:`clip_embedding_norm`. Other parameters are not changed.
 
     Parameters
     ----------
-    max_norm : float, optional
+    max_norm : float
         The maximum norm to enforce. Pass the ``max_norm`` of the
         :class:`TaskEmbedding`. The limit applies to all task embeddings in
         the parameters.
@@ -106,13 +106,14 @@ def _is_task_embedding(path) -> bool:
 def _task_ids(observation: jnp.ndarray, n_tasks: int) -> jnp.ndarray:
     """Reads the task IDs from the first feature of the observations.
 
-    Concrete observations are checked. Traced observations, e.g., in a
-    jitted function, can't be checked.
+    The task IDs are checked unless the check is traced, e.g., in a jitted
+    function. Invalid task IDs get the index n_tasks.
     """
     task_id = observation[..., 0]
     rounded = jnp.round(task_id)
     valid = (task_id == rounded) & (rounded >= 0) & (rounded < n_tasks)
-    if not isinstance(task_id, jax.core.Tracer) and not jnp.all(valid):
+    # valid is traced inside jit, also for captured concrete observations
+    if not isinstance(valid, jax.core.Tracer) and not jnp.all(valid):
         invalid = jnp.ravel(task_id)[~jnp.ravel(valid)][0]
         raise ValueError(
             "The first feature of each observation must be a task ID in "
@@ -511,7 +512,6 @@ def create_model_based_mt_encoder_and_policy(
     n_state_features: int,
     n_action_features: int,
     action_space: gym.spaces.Box,
-    max_task_embedding_norm: float = 1.0,
     policy_hidden_nodes: list[int] | tuple[int] = (512, 512),
     policy_activation: str = "relu",
     encoder_n_bins: int = 65,
@@ -521,6 +521,7 @@ def create_model_based_mt_encoder_and_policy(
     encoder_hidden_nodes: list[int] | tuple[int] = (512, 512),
     encoder_activation: str = "elu",
     rngs: nnx.Rngs | None = None,
+    max_task_embedding_norm: float = 1.0,
 ) -> DeterministicPolicyWithEncoder:
     """Creates a model-based encoder."""
     if rngs is None:
@@ -554,7 +555,6 @@ def create_mt_mrq_state(
     env: gym.Env[gym.spaces.Box, gym.spaces.Box],
     n_tasks: int,
     task_embedding_dim: int = 96,
-    max_task_embedding_norm: float = 1.0,
     policy_hidden_nodes: list[int] | tuple[int] = (512, 512),
     policy_activation: str = "relu",
     policy_learning_rate: float = 3e-4,
@@ -573,6 +573,7 @@ def create_mt_mrq_state(
     encoder_learning_rate: float = 1e-4,
     encoder_weight_decay: float = 1e-4,
     seed: int = 0,
+    max_task_embedding_norm: float = 1.0,
 ):
     """Creates the state of MR.Q with task embeddings.
 
