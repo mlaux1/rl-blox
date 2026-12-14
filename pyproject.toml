@@ -54,11 +54,12 @@ examples = [
 all = ["rl_blox[examples,logging]"]
 
 [dependency-groups]
+lint = ["ruff"]
 dev = [
+    {include-group = "lint"},
     "pytest>=6.0",
     "pytest-cov",
     "pre-commit",
-    "ruff",
     # The tests use MuJoCo environments, and the doctests import
     # rl_blox.logging.plot_stats
     "gymnasium[mujoco]",
@@ -80,9 +81,6 @@ minversion = "6.0"
 doctest_optionflags = ["NORMALIZE_WHITESPACE", "ELLIPSIS"]
 testpaths = ["tests"]
 addopts = [
-    "--cov-config=pyproject.toml",
-    "--cov=rl_blox",
-    "--cov-report=html",
     "--doctest-modules",
 ]
 filterwarnings = [
@@ -92,14 +90,15 @@ filterwarnings = [
 [tool.coverage.run]
 branch = true
 parallel = true
-source = ["rl_blox"]
+# The package, wherever it is installed, not the directory rl_blox
+source_pkgs = ["rl_blox"]
 
 [tool.coverage.report]
 show_missing = true
 precision = 1
 
 [tool.coverage.paths]
-source = ["rl_blox"]
+source = ["rl_blox", "*/site-packages/rl_blox"]
 
 [tool.setuptools.packages.find]
 where = ["."]

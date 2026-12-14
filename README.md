@@ -224,6 +224,8 @@ Run the tests with
 uv run pytest
 ```
 
+For a coverage report, add `--cov --cov-report=html`.
+
 ## Releases
 
 ### Semantic Versioning

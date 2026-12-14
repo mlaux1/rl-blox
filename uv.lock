@@ -3829,6 +3829,9 @@ doc = [
     { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
+lint = [
+    { name = "ruff" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -3865,6 +3868,7 @@ doc = [
     { name = "pydata-sphinx-theme" },
     { name = "sphinx" },
 ]
+lint = [{ name = "ruff" }]
 
 [[package]]
 name = "roman-numerals"
