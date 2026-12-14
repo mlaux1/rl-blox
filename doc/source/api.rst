@@ -148,6 +148,7 @@ Functional Blox
    multitask.n_warmup_selections
    multitask.warn_if_state_not_bound
    multitask.select_task
+   multitask.task_id_observation
    multitask.evaluate_tasks
    multitask.max_evaluation_steps
    multitask.prepare_evaluation
@@ -185,6 +186,7 @@ Data Blox
    rollout.Transitions
    rollout.RecordTransitions
    rollout.RecordSuccess
+   multitask.DiscreteTaskSet
    multitask.SchedulerResult
    multitask.EvalEpisode
 

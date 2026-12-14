@@ -207,19 +207,102 @@ def max_episode_steps(env: gym.Env) -> int | None:
     return None
 
 
+def task_id_observation(env: gym.Env, task_id: int, n_tasks: int) -> gym.Env:
+    """Prepend the task ID to the observations of an environment.
+
+    With the task ID in the observation, every observation and every stored
+    transition carries its task, e.g., for task embeddings. For a task set
+    given as a :class:`~gymnasium.vector.SyncVectorEnv`, wrap the environment
+    of each task before creating the vector environment. A
+    :class:`DiscreteTaskSet` does this with ``context="task_id"``.
+
+    Parameters
+    ----------
+    env : gym.Env
+        Environment of the task with a box observation space.
+
+    task_id : int
+        Index of the task.
+
+    n_tasks : int
+        Number of tasks.
+
+    Returns
+    -------
+    env : gym.Env
+        Environment whose observations are the task ID followed by the
+        flattened observation of ``env``. The observation space bounds the
+        task ID by 0 and ``n_tasks - 1`` and keeps the dtype of ``env``.
+
+    Raises
+    ------
+    ValueError
+        If ``task_id`` is not in [0, n_tasks).
+    """
+    if not 0 <= task_id < n_tasks:
+        raise ValueError(f"Invalid task id {task_id} for {n_tasks} tasks.")
+    space = env.observation_space
+    observation_space = gym.spaces.Box(
+        low=np.concatenate(([0], space.low.ravel())).astype(space.dtype),
+        high=np.concatenate(([n_tasks - 1], space.high.ravel())).astype(
+            space.dtype
+        ),
+        dtype=space.dtype,
+    )
+    task_id_array = np.array([task_id], dtype=space.dtype)
+    return TransformObservation(
+        env,
+        lambda obs: np.concatenate((task_id_array, np.ravel(obs))).astype(
+            space.dtype, copy=False
+        ),
+        observation_space,
+    )
+
+
 class DiscreteTaskSet:
-    """Defines a discrete set of environments for multi-task RL."""
+    """Defines a discrete set of environments for multi-task RL.
+
+    Parameters
+    ----------
+    base_env : gym.Env
+        Environment that is configured for each task.
+
+    set_context : callable
+        Called with ``base_env`` and the context of a task to configure the
+        environment for the task.
+
+    contexts : array-like, shape (n_tasks, n_context_features)
+        Contexts of the tasks, e.g., physical parameters.
+
+    context_aware : bool
+        Prepend information about the task to the observations, see
+        ``context``.
+
+    context : str, optional
+        Information about the task that is prepended to the observations if
+        ``context_aware`` is True: 'parameters' for the context of the task,
+        'task_id' for the index of the task, see :func:`task_id_observation`.
+
+    Raises
+    ------
+    ValueError
+        If ``context`` is invalid.
+    """
 
     def __init__(
         self,
         base_env: gym.Env,
-        set_context: Callable[[gym.Env], None],
+        set_context: Callable[[gym.Env, np.ndarray], None],
         contexts: ArrayLike,
         context_aware: bool,
+        context: str = "parameters",
     ):
+        if context not in ("parameters", "task_id"):
+            raise ValueError(f"Unknown context: {context}")
         self.base_env = base_env
         self.contexts = contexts
         self.context_aware = context_aware
+        self.context = context
         self.set_context = set_context
 
         context_high = np.max(contexts, axis=0).ravel()
@@ -241,7 +324,9 @@ class DiscreteTaskSet:
         assert 0 <= task_id < len(self.contexts)
         context = np.asarray(self.contexts[task_id])
         self.set_context(self.base_env, context)
-        if self.context_aware:
+        if self.context_aware and self.context == "task_id":
+            return task_id_observation(self.base_env, task_id, len(self))
+        elif self.context_aware:
             return TransformObservation(
                 self.base_env,
                 lambda obs, ctx=context: np.concatenate(
