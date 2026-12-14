@@ -42,12 +42,6 @@ readme = { file = "README.md", content-type = "text/markdown" }
 dynamic = ["version"]
 
 [project.optional-dependencies]
-dev = [
-    "pytest>=6.0",
-    "pre-commit",
-    "ruff",
-    "pytest-cov",
-]
 logging = [
     "aim",
     "mlflow",
@@ -57,12 +51,24 @@ examples = [
     "matplotlib",
     "metaworld>=3.0",
 ]
+all = ["rl_blox[examples,logging]"]
+
+[dependency-groups]
+dev = [
+    "pytest>=6.0",
+    "pytest-cov",
+    "pre-commit",
+    "ruff",
+    # The tests use MuJoCo environments, and the doctests import
+    # rl_blox.logging.plot_stats
+    "gymnasium[mujoco]",
+    "matplotlib",
+]
 doc = [
     "sphinx",
     "pydata-sphinx-theme",
     "numpydoc",
 ]
-all = ["rl_blox[dev,examples,logging,doc]"]
 
 [project.urls]
 Homepage = "https://github.com/mlaux1/rl-blox"
