@@ -57,7 +57,9 @@ def limit_task_embedding_norm(max_norm: float) -> optax.GradientTransformation:
     a :class:`TaskEmbedding`, e.g., ``optax.chain(optax.adam(1e-3),
     limit_task_embedding_norm(max_norm))``. After each step, task embeddings
     with a norm above max_norm are scaled down to max_norm like in
-    :func:`clip_embedding_norm`. Other parameters are not changed.
+    :func:`clip_embedding_norm`. Other parameters are not changed. If the
+    parameters contain no task embeddings, initialization raises a
+    ValueError.
 
     Parameters
     ----------
@@ -74,7 +76,12 @@ def limit_task_embedding_norm(max_norm: float) -> optax.GradientTransformation:
     _check_max_norm(max_norm)
 
     def init_fn(params):
-        del params
+        paths = jax.tree_util.tree_flatten_with_path(params)[0]
+        if not any(_is_task_embedding(path) for path, _ in paths):
+            raise ValueError(
+                "limit_task_embedding_norm found no task embeddings in the "
+                "parameters."
+            )
         return optax.EmptyState()
 
     def update_fn(updates, state, params=None):
@@ -96,7 +103,8 @@ def limit_task_embedding_norm(max_norm: float) -> optax.GradientTransformation:
 
 
 def _check_max_norm(max_norm: float):
-    if max_norm < 0:
+    # Also rejects NaN, which would turn off the limit
+    if not max_norm >= 0:
         raise ValueError(f"max_norm must be at least 0, but got {max_norm}.")
 
 

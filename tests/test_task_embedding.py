@@ -224,11 +224,20 @@ def test_limit_task_embedding_norm_with_split_parameters():
     assert_allclose(embedding_norms(q_net.layers[0]), 1.0, atol=1e-6)
 
 
-def test_negative_max_norm_raises():
+@pytest.mark.parametrize("max_norm", [-1.0, np.nan])
+def test_invalid_max_norm_raises(max_norm):
     with pytest.raises(ValueError, match="at least 0"):
-        TaskEmbedding(N_TASKS, 4, nnx.Rngs(0), max_norm=-1.0)
+        TaskEmbedding(N_TASKS, 4, nnx.Rngs(0), max_norm=max_norm)
     with pytest.raises(ValueError, match="at least 0"):
-        limit_task_embedding_norm(-1.0)
+        limit_task_embedding_norm(max_norm)
+
+
+def test_limit_task_embedding_norm_requires_task_embeddings():
+    # E.g., chained to the optimizer of the policy instead of the encoder
+    linear = nnx.Linear(2, 2, rngs=nnx.Rngs(0))
+    tx = optax.chain(optax.sgd(0.1), limit_task_embedding_norm(1.0))
+    with pytest.raises(ValueError, match="no task embeddings"):
+        nnx.Optimizer(linear, tx, wrt=nnx.Param)
 
 
 def test_limit_task_embedding_norm_requires_parameters():
