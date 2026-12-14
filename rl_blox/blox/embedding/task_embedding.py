@@ -291,6 +291,11 @@ class ModelBasedMTEncoder(nnx.Module):
     norm limit, chain :func:`limit_task_embedding_norm` after the optimizer,
     as ``create_mt_mrq_state`` does.
 
+    The multi-task MR.Q of Obando-Ceron et al. [2]_ differs: its embeddings
+    are fixed CLIP embeddings of the tasks' language instructions, which are
+    neither learned nor normalized, and only the observations and the
+    inputs of the policy are concatenated with them.
+
     Parameters
     ----------
     n_tasks : int
@@ -335,6 +340,11 @@ class ModelBasedMTEncoder(nnx.Module):
     .. [1] Hansen, N., Su, H., Wang, X. (2024). TD-MPC2: Scalable, Robust
        World Models for Continuous Control. In International Conference on
        Learning Representations (ICLR). https://arxiv.org/abs/2310.16828
+
+    .. [2] Obando-Ceron, J., Li, L., Fujimoto, S., Bacon, P.-L., Courville,
+       A., Castro, P. S. (2026). Representation Learning Enables Scalable
+       Multitask Deep Reinforcement Learning. arXiv:2606.05555.
+       https://arxiv.org/abs/2606.05555
     """
 
     task_embedding: TaskEmbedding
