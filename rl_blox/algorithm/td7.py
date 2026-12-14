@@ -677,9 +677,9 @@ def train_td7(
     rng = np.random.default_rng(seed)
     key = jax.random.key(seed)
 
-    assert isinstance(
-        env.action_space, gym.spaces.Box
-    ), "only continuous action space is supported"
+    assert isinstance(env.action_space, gym.spaces.Box), (
+        "only continuous action space is supported"
+    )
 
     env.observation_space.dtype = np.float32
     if replay_buffer is None:

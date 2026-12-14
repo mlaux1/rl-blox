@@ -65,7 +65,7 @@ class RecordTransitions(gym.Wrapper):
             Recorded transitions as arrays.
         """
         return Transitions(
-            *(np.asarray(field) for field in zip(*self._samples))
+            *(np.asarray(field) for field in zip(*self._samples, strict=True))
         )
 
 

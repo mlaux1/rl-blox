@@ -470,9 +470,9 @@ def train_sac(
        control through deep reinforcement learning. Nature 518, 529–533.
        https://doi.org/10.1038/nature14236
     """
-    assert isinstance(
-        env.action_space, gym.spaces.Box
-    ), "only continuous action space is supported"
+    assert isinstance(env.action_space, gym.spaces.Box), (
+        "only continuous action space is supported"
+    )
     chex.assert_scalar_in(tau, 0.0, 1.0)
 
     rng = np.random.default_rng(seed)

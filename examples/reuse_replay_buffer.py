@@ -1,8 +1,8 @@
 import gymnasium as gym
 
-from rl_blox.algorithm.sac import create_sac_state, train_sac
 from rl_blox.algorithm.pets import create_pets_state, train_pets
 from rl_blox.algorithm.pets_reward_models import pendulum_reward
+from rl_blox.algorithm.sac import create_sac_state, train_sac
 
 env_name = "Pendulum-v1"
 env = gym.make(env_name)

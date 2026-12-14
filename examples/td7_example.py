@@ -3,7 +3,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rl_blox.algorithm.td7 import create_td7_state, train_td7
-from rl_blox.logging.logger import AIMLogger, LoggerList, StandardLogger
+from rl_blox.logging.logger import AIMLogger, LoggerList
 
 env_name = "Hopper-v5"  # "Pendulum-v1", "Hopper-v5"
 env = gym.make(env_name)
@@ -36,9 +36,10 @@ if verbose:
         "stdout. Run 'aim up' to analyze the progress."
     )
 logger = LoggerList(
-    [AIMLogger(),
-     #StandardLogger(verbose=2)
-     ]
+    [
+        AIMLogger(),
+        # StandardLogger(verbose=2)
+    ]
 )
 logger.define_experiment(
     env_name=env_name,
@@ -71,9 +72,13 @@ while True:
         obs = jnp.asarray(obs)
         zs = result.fixed_embedding.state_embedding(obs)
         action = result.actor(obs, zs=zs)
-        next_obs, reward, termination, truncation, infos = env.step(np.asarray(action))
+        next_obs, reward, termination, truncation, infos = env.step(
+            np.asarray(action)
+        )
         done = termination or truncation
-        zsa = result.fixed_embedding.state_action_embedding(jnp.concatenate((zs, action), axis=-1))
+        zsa = result.fixed_embedding.state_action_embedding(
+            jnp.concatenate((zs, action), axis=-1)
+        )
         q_value = result.critic(jnp.concatenate((obs, action)), zs=zs, zsa=zsa)
         if verbose:
             print(f"{q_value=}")

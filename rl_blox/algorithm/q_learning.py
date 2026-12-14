@@ -31,7 +31,8 @@ def train_q_learning(
     env : gym.Env
         The environment to train on.
     q_table : ArrayLike
-        The Q-table of shape (num_states, num_actions), containing current Q-values.
+        The Q-table of shape (num_states, num_actions), containing current
+        Q-values.
     learning_rate : float
         The learning rate, determining how much new information overrides old.
     epsilon : float

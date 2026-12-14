@@ -127,7 +127,7 @@ task_success_rates = []
 
 for i in range(len(eval_set.envs)):
     successes = []
-    for ep in range(5):
+    for _ in range(5):
         env = eval_set.envs[i]
         ep_return = 0.0
         done = False

@@ -39,19 +39,19 @@ def train_nature_dqn(
 ) -> tuple[MLP, MLP, nnx.Optimizer, ReplayBuffer, int]:
     """Deep Q Learning with Experience Replay
 
-    Implements the most common version of DQN with experience replay as described
-    in Mnih et al. (2015) [1]_, which is an off-policy value-based RL algorithm.
-    It uses a neural network to approximate the Q-function and samples
-    minibatches from the replay buffer to calculate updates as well as target
-    networks that are copied regularly from the current Q-network.
+    Implements the most common version of DQN with experience replay as
+    described in Mnih et al. (2015) [1]_, which is an off-policy value-based RL
+    algorithm. It uses a neural network to approximate the Q-function and
+    samples minibatches from the replay buffer to calculate updates as well as
+    target networks that are copied regularly from the current Q-network.
 
-    This implementation aims to be as close as possible to the original algorithm
-    described in the paper while remaining not overly engineered towards a
-    specific environment. For example, this implementation uses the same linear
-    schedule to decrease epsilon from 1.0 to 0.1 over the first ten percent of
-    training steps, but does not impose any architecture on the used Q-net or
-    requires a specific preprocessing of observations as is done in the original
-    paper to solve the Atari use case.
+    This implementation aims to be as close as possible to the original
+    algorithm described in the paper while remaining not overly engineered
+    towards a specific environment. For example, this implementation uses the
+    same linear schedule to decrease epsilon from 1.0 to 0.1 over the first ten
+    percent of training steps, but does not impose any architecture on the used
+    Q-net or requires a specific preprocessing of observations as is done in the
+    original paper to solve the Atari use case.
 
     Parameters
     ----------
@@ -113,9 +113,9 @@ def train_nature_dqn(
        https://doi.org/10.1038/nature14236
     """
 
-    assert isinstance(
-        env.action_space, gymnasium.spaces.Discrete
-    ), "DQN only supports discrete action spaces"
+    assert isinstance(env.action_space, gymnasium.spaces.Discrete), (
+        "DQN only supports discrete action spaces"
+    )
 
     rng = np.random.default_rng(seed)
 

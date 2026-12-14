@@ -340,9 +340,12 @@ def update_model_based_encoder(
     def update(args, batch):
         encoder, encoder_target, encoder_optimizer, the_bins = args
         (
-            loss,
-            (dynamics_loss, reward_loss, done_loss, reward_mse),
-        ), grads = nnx.value_and_grad(
+            (
+                loss,
+                (dynamics_loss, reward_loss, done_loss, reward_mse),
+            ),
+            grads,
+        ) = nnx.value_and_grad(
             model_based_encoder_loss, argnums=0, has_aux=True
         )(
             encoder,

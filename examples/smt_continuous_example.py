@@ -39,7 +39,7 @@ def make_reset(create_state, state, targets):
 
     def reset_st(seed):
         fresh = create_state(env, seed=seed)
-        for old, new in zip(state, fresh):
+        for old, new in zip(state, fresh, strict=True):
             if isinstance(old, nnx.Module | nnx.Optimizer):
                 nnx.update(old, nnx.state(new))
         for target, field in targets:

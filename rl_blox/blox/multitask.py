@@ -357,9 +357,9 @@ class TaskSelector:
         self.waiting_for_reward = False
 
     def select(self) -> int:
-        assert (
-            not self.waiting_for_reward
-        ), "You have to provide a reward for the last target"
+        assert not self.waiting_for_reward, (
+            "You have to provide a reward for the last target"
+        )
         self.waiting_for_reward = True
         return 0
 

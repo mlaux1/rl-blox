@@ -606,7 +606,9 @@ class SubtrajectoryReplayBuffer(_BatchStorage):
             (
                 "first"
                 if k in ["observation", "action"]
-                else "last" if k == "next_observation" else "all"
+                else "last"
+                if k == "next_observation"
+                else "all"
             )
             for k in self.buffer
         )
@@ -967,10 +969,11 @@ class PrioritizedReplayBuffer(LAP):
     ):
         """Like :meth:`sample_batch`, but returns NumPy arrays and
         unnormalized importance ratios."""
-        # TODO: Using stratified prioritized sampling or the prioritized sampling
-        #       implementation in PriorityBuffer class makes almost no difference
-        #       in training. Consider removing prioritized_sampling_stratified()
-        #       and merging PrioritizedReplayBuffer class with LAP class.
+        # TODO: Using stratified prioritized sampling or the prioritized
+        #       sampling implementation in PriorityBuffer class makes almost no
+        #       difference in training. Consider removing
+        #       prioritized_sampling_stratified() and merging
+        #       PrioritizedReplayBuffer class with LAP class.
         indices = self.prioritized_sampling_stratified(batch_size, rng)
         # indices = self.priority.prioritized_sampling(
         #     self.current_len, batch_size, rng
@@ -1321,9 +1324,11 @@ class MultiTaskReplayBuffer:
             Transition, see the ``add_sample`` of the task's replay buffer.
         """
         self.buffers[task_id].add_sample(**sample)
-        if task_id not in self.sampleable_tasks:
-            if self.buffers[task_id].can_sample():
-                self.sampleable_tasks.add(task_id)
+        if (
+            task_id not in self.sampleable_tasks
+            and self.buffers[task_id].can_sample()
+        ):
+            self.sampleable_tasks.add(task_id)
 
     def sample_batch(self, batch_size: int, *args, **kwargs):
         """Sample a batch of transitions from all tasks.
@@ -1358,7 +1363,9 @@ class MultiTaskReplayBuffer:
             for task_id, count in self.sampled_counts.items()
         ]
         # Each task's buffer has its own Batch type, so concatenate the leaves
-        fields = zip(*(jax.tree.leaves(batch) for batch in batches))
+        fields = zip(
+            *(jax.tree.leaves(batch) for batch in batches), strict=True
+        )
         return jax.tree.unflatten(
             jax.tree.structure(batches[0]),
             [np.concatenate(field) for field in fields],
@@ -1405,7 +1412,7 @@ class MultiTaskReplayBuffer:
         if rows:
             self.device_copy.update(
                 np.concatenate(rows),
-                [np.concatenate(field) for field in zip(*values)],
+                [np.concatenate(field) for field in zip(*values, strict=True)],
             )
 
     def _sample_counts(self, batch_size: int, *args, **kwargs):

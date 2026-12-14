@@ -3,7 +3,7 @@ from collections import namedtuple
 import gymnasium
 import jax
 from jax.typing import ArrayLike
-from tqdm.rich import tqdm, trange
+from tqdm.rich import trange
 
 from ..blox.value_policy import epsilon_greedy_policy, greedy_policy
 from ..logging.logger import LoggerBase

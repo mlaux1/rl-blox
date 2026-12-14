@@ -408,9 +408,9 @@ def train_td3(
     rng = np.random.default_rng(seed)
     key = jax.random.key(seed)
 
-    assert isinstance(
-        env.action_space, gym.spaces.Box
-    ), "only continuous action space is supported"
+    assert isinstance(env.action_space, gym.spaces.Box), (
+        "only continuous action space is supported"
+    )
     chex.assert_scalar_in(tau, 0.0, 1.0)
 
     env.observation_space.dtype = np.float32
