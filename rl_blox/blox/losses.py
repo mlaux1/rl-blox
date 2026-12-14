@@ -903,7 +903,8 @@ def ddqn_per_loss(
     References
     ----------
     .. [1] Schaul, T., Quan, J., Antonoglou, I., Silver, D. (2016). Prioritized
-       Experience Replay. In International Conference on Learning Representations.
+       Experience Replay. In International Conference on Learning
+       Representations.
        https://arxiv.org/abs/1511.05952
     """
 

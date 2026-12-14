@@ -54,12 +54,12 @@ def train_ddqn_per(
     this non‑uniform sampling, importance‑sampling weights are applied to the
     loss.
 
-    This implementation aims to be as close as possible to the original algorithm
-    described in the paper while remaining not overly engineered towards a
-    specific environment. For example, this implementation uses the same linear
-    schedule to anneal beta from 0.4 to 1.0, but does not impose any architecture
-    on the used Q-net or requires a specific preprocessing of observations as is
-    done in the original paper to solve the Atari use case.
+    This implementation aims to be as close as possible to the original
+    algorithm described in the paper while remaining not overly engineered
+    towards a specific environment. For example, this implementation uses the
+    same linear schedule to anneal beta from 0.4 to 1.0, but does not impose any
+    architecture on the used Q-net or requires a specific preprocessing of
+    observations as is done in the original paper to solve the Atari use case.
 
     Parameters
     ----------
@@ -68,7 +68,8 @@ def train_ddqn_per(
     env: gymnasium
         The environment to train the Q-network on.
     replay_buffer : PrioritizedReplayBuffer
-        The replay buffer used for storing collected transitions and it's corresponding priority.
+        The replay buffer used for storing collected transitions and it's
+        corresponding priority.
     optimizer : nnx.Optimizer
         The optimiser for the Q-Network.
     per_alpha : float
@@ -121,9 +122,9 @@ def train_ddqn_per(
        Representations. https://arxiv.org/abs/1511.05952
     """
 
-    assert isinstance(
-        env.action_space, gymnasium.spaces.Discrete
-    ), "DQN only supports discrete action spaces"
+    assert isinstance(env.action_space, gymnasium.spaces.Discrete), (
+        "DQN only supports discrete action spaces"
+    )
 
     rng = np.random.default_rng(seed)
 

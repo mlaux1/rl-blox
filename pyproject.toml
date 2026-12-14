@@ -12,47 +12,39 @@ authors = [
     { name="Alexander Fabisch", email="alexander.fabisch@dfki.de" },
 ]
 description = "Modular RL building blocks in JAX"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "BSD-3-Clause"
 keywords = ["Reinforcement Learning", "RL", "JAX"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "numpy",
-    "gymnasium>=1.0.0",
+    "numpy>=1.26",
+    "gymnasium>=1.2.0",
     "jax>=0.7.1",
-    "jaxlib",
-    "optax",
-    "tfp-nightly[jax]",
-    "chex",
-    "tqdm",
+    "optax>=0.2.5",
+    "tfp-nightly[jax]>=0.26.0.dev20250819",
+    "chex>=0.1.90",
+    "tqdm>=4.67",
     "flax>=0.12",
-    "orbax-checkpoint",
-    "scipy",
+    "orbax-checkpoint>=0.11.23",
+    "scipy>=1.12",
 ]
 
 readme = { file = "README.md", content-type = "text/markdown" }
 dynamic = ["version"]
 
 [project.optional-dependencies]
-dev = [
-    "pytest>=6.0",
-    "pre-commit",
-    "flake8",
-    "black",
-    "isort",
-    "pytest-cov",
-]
 logging = [
-    "aim",
+    # aim 3 needs aimrocks, which has no wheels for Python 3.13 and newer
+    "aim>=3; python_version < '3.13'",
     "mlflow",
 ]
 examples = [
@@ -60,12 +52,28 @@ examples = [
     "matplotlib",
     "metaworld>=3.0",
 ]
+all = ["rl_blox[examples,logging]"]
+
+[dependency-groups]
+lint = ["ruff"]
+test = [
+    "pytest>=8",
+    # The tests use MuJoCo environments, and the doctests import
+    # rl_blox.logging.plot_stats
+    "gymnasium[mujoco]",
+    "matplotlib>=3.8",
+]
+dev = [
+    {include-group = "lint"},
+    {include-group = "test"},
+    "pytest-cov",
+    "pre-commit",
+]
 doc = [
     "sphinx",
     "pydata-sphinx-theme",
     "numpydoc",
 ]
-all = ["rl_blox[dev,examples,logging,doc]"]
 
 [project.urls]
 Homepage = "https://github.com/mlaux1/rl-blox"
@@ -77,9 +85,6 @@ minversion = "6.0"
 doctest_optionflags = ["NORMALIZE_WHITESPACE", "ELLIPSIS"]
 testpaths = ["tests"]
 addopts = [
-    "--cov-config=pyproject.toml",
-    "--cov=rl_blox",
-    "--cov-report=html",
     "--doctest-modules",
 ]
 filterwarnings = [
@@ -89,14 +94,15 @@ filterwarnings = [
 [tool.coverage.run]
 branch = true
 parallel = true
-source = ["rl_blox"]
+# The package, wherever it is installed, not the directory rl_blox
+source_pkgs = ["rl_blox"]
 
 [tool.coverage.report]
 show_missing = true
 precision = 1
 
 [tool.coverage.paths]
-source = ["rl_blox"]
+source = ["rl_blox", "*/site-packages/rl_blox"]
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -106,36 +112,15 @@ include = ["rl_blox*"]
 version = {attr = "rl_blox.__version__"}
 readme = {file = ["README.md"]}
 
-[tool.black]
-line-length = 80
-target-version = ["py311", "py312", "py313"]
-include = '''
-/(
-      rl_blox
-    | examples
-)\/.*\.pyi?$
-'''
-exclude = '''
-/(
-      .git
-    | __pycache__
-    | doc
-    | venv
-    | build
-    | dist
-)/
-'''
-
-[tool.isort]
-profile = "black"
-line_length = 80
-
 [tool.ruff]
 line-length = 80
-target-version = "py311"
+target-version = "py312"
 include = [
     "rl_blox/**/*.py",
     "examples/**/*.py",
+    "tests/**/*.py",
+    "benchmarks/**/*.py",
+    "doc/source/conf.py",
 ]
 
 [tool.ruff.lint]
@@ -157,3 +142,7 @@ select = [
 ignore=[
     "SIM108",  # Use ternary operator
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# Test names describe the tested behavior and can be long
+"tests/**" = ["E501"]

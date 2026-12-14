@@ -131,9 +131,9 @@ def train_dqn(
        Reinforcement Learning. https://arxiv.org/abs/1312.5602
     """
 
-    assert isinstance(
-        env.action_space, gymnasium.spaces.Discrete
-    ), "DQN only supports discrete action spaces"
+    assert isinstance(env.action_space, gymnasium.spaces.Discrete), (
+        "DQN only supports discrete action spaces"
+    )
 
     rng = np.random.default_rng(seed)
 

@@ -1,5 +1,5 @@
 [![Tests](https://github.com/mlaux1/rl-blox/actions/workflows/test.yaml/badge.svg)](https://github.com/mlaux1/rl-blox/actions/workflows/test.yaml)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
 [![DOI](https://zenodo.org/badge/641058888.svg)](https://doi.org/10.5281/zenodo.15746631)
 
@@ -71,11 +71,25 @@ pip install -e .
 
 To be able to run the provided examples use `pip install 'rl-blox[examples]'`.
 
-To install development dependencies, please use `pip install 'rl-blox[dev]'`.
-
 To enable logging with [aim](https://github.com/aimhubio/aim), please use `pip install 'rl_blox[logging]'`
 
-You can install all optional dependencies (except logging) using `pip install 'rl_blox[all]'`.
+You can install all optional dependencies using `pip install 'rl_blox[all]'`.
+
+### Development setup
+
+The development dependencies are
+[dependency groups](https://packaging.python.org/en/latest/specifications/dependency-groups/),
+which are not published on PyPI, so they need a clone of the repository. We
+use [uv](https://docs.astral.sh/uv/). In the cloned repository,
+
+```bash
+uv sync
+```
+
+installs rl-blox in editable mode together with the `dev` group into `.venv`,
+with the versions pinned in `uv.lock`. With pip 25.1 or newer,
+`pip install -e . --group dev` installs the same packages without the pinned
+versions.
 
 ## Algorithm Implementations
 
@@ -179,9 +193,9 @@ policy = sac_result.policy
 You can build the sphinx documentation with
 
 ```bash
-pip install -e '.[doc]'
+uv sync --group doc
 cd doc
-make html
+uv run make html
 ```
 
 The HTML documentation will be available under `doc/build/html/index.html`.
@@ -207,9 +221,10 @@ Please also check out our [contribution guide](https://github.com/mlaux1/rl-blox
 Run the tests with
 
 ```bash
-pip install -e '.[dev]'
-pytest
+uv run pytest
 ```
+
+For a coverage report, add `--cov --cov-report=html`.
 
 ## Releases
 

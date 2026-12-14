@@ -921,7 +921,8 @@ class MLFlowLogger(LoggerBase):
     def _start(self) -> None:
         if not MLFLOW_AVAILABLE:
             raise ImportError(
-                "mlflow is required for MLflowLogger. Install it with: pip install mlflow"
+                "mlflow is required for MLflowLogger. Install it with: "
+                "pip install mlflow"
             )
         mlflow.set_tracking_uri(self.tracking_uri)
         mlflow.set_experiment(self.experiment)

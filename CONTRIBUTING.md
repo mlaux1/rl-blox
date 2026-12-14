@@ -36,11 +36,11 @@ cd rl-blox
 
 Build rl-blox from source as described in the README.md and return to this document.
 
-Install the development dependencies:
-
+Install rl-blox in editable mode with the development dependencies, see the
+development setup in the README.md:
 
 ```sh
-pip install "rl-blox[dev]"
+uv sync
 ```
 
 Add the upstream remote. This saves a reference to the main rl-blox repository, which you can use to keep your repository synchronized with the latest changes:
@@ -87,8 +87,7 @@ and start making changes. Always use a feature branch. It’s good practice to n
 (Optional) Install pre-commit to run code style checks before each commit:
 
 ```sh
-pip install pre-commit
-pre-commit install
+uv run pre-commit install
 ```
 
 pre-commit checks can be disabled for a particular commit with git commit -n.

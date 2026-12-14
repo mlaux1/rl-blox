@@ -1,32 +1,72 @@
-# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
-
 name: Tests
 
 on: [pull_request, push]
 
 jobs:
-  build:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Check the code style with ruff
+        run: |
+          uv run --locked --only-group lint ruff check
+          uv run --locked --only-group lint ruff format --check
+
+  test:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v4
+      - name: Set up uv with Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install '.[dev,examples]'
+      # Not editable, to test the installed package
+      - name: Install the locked dependencies
+        run: uv sync --locked --no-editable
 
       - name: Test with pytest
+        run: uv run --no-sync pytest --cov --cov-report=term:skip-covered
+
+  # The newest and the lowest versions that pyproject.toml allows
+  test-resolution:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - resolution: highest
+            python-version: "3.15"
+          - resolution: lowest-direct
+            python-version: "3.12"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up uv with Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # The test group, but not the other dev tools, whose lowest versions
+      # don't matter
+      - name: Install the ${{ matrix.resolution }} versions
         run: |
-          pytest
+          uv venv
+          uv pip install --resolution ${{ matrix.resolution }} . --group test
+
+      - name: Test with pytest
+        run: .venv/bin/pytest

@@ -1,4 +1,4 @@
-from typing import Callable
+from collections.abc import Callable
 
 import chex
 import jax
@@ -80,7 +80,7 @@ def optimize_cem(
         path = []
         sample_history = []
 
-    for t in range(n_iter):
+    for _ in range(n_iter):
         if jnp.max(var) <= epsilon:
             break
 

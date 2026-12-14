@@ -182,16 +182,16 @@ class OrbaxCheckpointer(LoggerBase):
                 f"{self.epoch[key]} epochs trained"
             )
 
-        if key in self.checkpoint_frequencies:
-            # check if the step counter wrapped around as we cannot rely on
-            # x % y == 0 because of delayed updates (e.g., for the policy)
-            if (
+        # check if the step counter wrapped around as we cannot rely on
+        # x % y == 0 because of delayed updates (e.g., for the policy)
+        if key in self.checkpoint_frequencies and (
+            (
                 self.last_step[key] % self.checkpoint_frequencies[key]
                 > step % self.checkpoint_frequencies[key]
-            ) or (
-                (step - self.last_step[key]) >= self.checkpoint_frequencies[key]
-            ):
-                self._save_checkpoint(key, value, step)
+            )
+            or (step - self.last_step[key]) >= self.checkpoint_frequencies[key]
+        ):
+            self._save_checkpoint(key, value, step)
 
         self.last_step[key] = step
 

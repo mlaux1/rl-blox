@@ -4,7 +4,7 @@ import gymnasium as gym
 import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
-from tqdm.rich import tqdm, trange
+from tqdm.rich import trange
 
 from ..blox.value_policy import epsilon_greedy_policy
 from ..logging.logger import LoggerBase
@@ -23,17 +23,18 @@ def train_monte_carlo(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     r"""Monte-Carlo Learning.
 
-    This function implements tabular Monte-Carlo Learning as described by
-    Sutton and Barto. The algorithm uses epsilon-greedy exploration and the
-    incremental implementation to approximate the expected return of state-action
-    pairs. Training happens after each completed episode and is done "every-visit".
+    This function implements tabular Monte-Carlo Learning as described by Sutton
+    and Barto. The algorithm uses epsilon-greedy exploration and the incremental
+    implementation to approximate the expected return of state-action pairs.
+    Training happens after each completed episode and is done "every-visit".
 
     Parameters
     ----------
     env : gym.Env
         The environment to train in.
     q_table : ArrayLike
-        The Q-table of shape (num_states, num_actions), containing current Q-values.
+        The Q-table of shape (num_states, num_actions), containing current
+        Q-values.
     total_timesteps : int
         The number of time steps to train for.
     gamma : float, optional
@@ -41,7 +42,8 @@ def train_monte_carlo(
     epsilon : float, optional
         The tradeoff for random exploration.
     n_visits : ArrayLike, optional
-        The table of visits for each state action pair, only required when continuing prior training.
+        The table of visits for each state action pair, only required when
+        continuing prior training.
     seed : int, optional
         The random seed.
     logger : LoggerBase, optional

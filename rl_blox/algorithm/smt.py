@@ -280,7 +280,7 @@ def train_smt(
     if episodes_per_task <= 0:
         raise ValueError("episodes_per_task must be positive")
     warn_if_state_not_bound(train_st, replay_buffer is not None)
-    if K == n_tasks:
+    if n_tasks == K:
         warnings.warn(
             f"K={K} equals the number of tasks ({n_tasks}). All tasks are "
             "trained at the same time, so there is no task scheduling.",

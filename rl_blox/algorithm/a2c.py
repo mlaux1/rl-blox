@@ -38,8 +38,8 @@ def collect_trajectories(
     key : jnp.ndarray
         JAX random key for action sampling.
     last_observation : jnp.ndarray
-        The observation from the previous step (or reset) to start rolling out from.
-        Shape: (Num_Envs, Obs_Dim).
+        The observation from the previous step (or reset) to start rolling out
+        from. Shape: (Num_Envs, Obs_Dim).
     steps_per_update : int
         Number of steps to run per environment. Total samples collected will be
         steps_per_update * num_envs.
@@ -54,11 +54,13 @@ def collect_trajectories(
         The replay buffer containing the batch of data.
         Keys: 'obs', 'actions', 'rewards', 'terminations', 'truncations'.
     last_observation : jnp.ndarray
-        The final observation after the rollout, used for bootstrapping value estimates.
+        The final observation after the rollout, used for bootstrapping value
+        estimates.
     global_step : int
         The updated global step count.
     episodic_returns : list[float]
-        A list of returns for all episodes that finished during this collection window.
+        A list of returns for all episodes that finished during this collection
+        window.
     """
     episodic_returns = []
 

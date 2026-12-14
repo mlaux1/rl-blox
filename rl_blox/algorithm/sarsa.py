@@ -22,16 +22,17 @@ def train_sarsa(
     r"""
     State-action-reward-state-action algorithm.
 
-    This function implements the SARSA (State-Action-Reward-State-Action) update rule
-    in the context of tabular reinforcement learning using JAX. The update is
-    on-policy and uses the next action chosen by the current policy.
+    This function implements the SARSA (State-Action-Reward-State-Action) update
+    rule in the context of tabular reinforcement learning using JAX. The update
+    is on-policy and uses the next action chosen by the current policy.
 
     Parameters
     ----------
     env : gymnasium.Env
         The environment to train on.
     q_table : ArrayLike
-        The Q-table of shape (num_states, num_actions), containing current Q-values.
+        The Q-table of shape (num_states, num_actions), containing current
+        Q-values.
     learning_rate : float
         The learning rate, determining how much new information overrides old.
     epsilon : float
@@ -55,15 +56,16 @@ def train_sarsa(
 
     References
     ----------
-    1. Rummery, G. A., & Niranjan, M. (1994). *On-line Q-learning using connectionist systems*.
-       Technical Report CUED/F-INFENG/TR 166, Department of Engineering, University of Cambridge.
+    1. Rummery, G. A., & Niranjan, M. (1994). *On-line Q-learning using
+       connectionist systems*. Technical Report CUED/F-INFENG/TR 166,
+       Department of Engineering, University of Cambridge.
        URL: [https://mi.eng.cam.ac.uk/reports/svr-ftp/auto-pdf/rummery_tr166.pdf](https://mi.eng.cam.ac.uk/reports/svr-ftp/auto-pdf/rummery_tr166.pdf)
 
-    2. Sutton, R. S., & Barto, A. G. (1998). *Reinforcement Learning: An Introduction* (2nd ed.).
-       MIT Press. ISBN 978-0262039246.
+    2. Sutton, R. S., & Barto, A. G. (1998). *Reinforcement Learning: An
+       Introduction* (2nd ed.). MIT Press. ISBN 978-0262039246.
 
-    3. Singh, S. P., & Sutton, R. S. (1996). *Reinforcement learning with replacing eligibility traces*.
-       Machine Learning, 22(1-3), 123–158.
+    3. Singh, S. P., & Sutton, R. S. (1996). *Reinforcement learning with
+       replacing eligibility traces*. Machine Learning, 22(1-3), 123–158.
        DOI: [10.1007/BF00114726](https://link.springer.com/article/10.1007/BF00114726)
     """
 

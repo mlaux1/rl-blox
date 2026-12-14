@@ -339,7 +339,10 @@ def train_ppo(
     envs = gym.wrappers.vector.RecordEpisodeStatistics(envs)
     assert (
         envs.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
-    ), "Vectorized Env has to be instantiated with the SAME_STEP autoreset mode."
+    ), (
+        "Vectorized Env has to be instantiated with the SAME_STEP autoreset "
+        "mode."
+    )
 
     if logger is not None:
         logger.start_new_episode()

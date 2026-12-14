@@ -46,13 +46,13 @@ def train_ddqn(
     difference to DQN is the calculation of the Q-network's loss, which uses
     the target network to evaluate the current greedy policy.
 
-    This implementation aims to be as close as possible to the original algorithm
-    described in the paper while remaining not overly engineered towards a
-    specific environment. For example, this implementation uses the same linear
-    schedule to decrease epsilon from 1.0 to 0.1 over the first ten percent of
-    training steps, but does not impose any architecture on the used Q-net or
-    requires a specific preprocessing of observations as is done in the original
-    paper to solve the Atari use case.
+    This implementation aims to be as close as possible to the original
+    algorithm described in the paper while remaining not overly engineered
+    towards a specific environment. For example, this implementation uses the
+    same linear schedule to decrease epsilon from 1.0 to 0.1 over the first ten
+    percent of training steps, but does not impose any architecture on the used
+    Q-net or requires a specific preprocessing of observations as is done in the
+    original paper to solve the Atari use case.
 
     Parameters
     ----------
@@ -114,9 +114,9 @@ def train_ddqn(
        Artificial Intelligence, 30(1). https://doi.org/10.1609/aaai.v30i1.10295
     """
 
-    assert isinstance(
-        env.action_space, gymnasium.spaces.Discrete
-    ), "DQN only supports discrete action spaces"
+    assert isinstance(env.action_space, gymnasium.spaces.Discrete), (
+        "DQN only supports discrete action spaces"
+    )
 
     rng = np.random.default_rng(seed)
 
