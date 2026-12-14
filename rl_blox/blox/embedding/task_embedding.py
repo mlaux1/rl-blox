@@ -62,7 +62,7 @@ def limit_task_embedding_norm(max_norm: float) -> optax.GradientTransformation:
     Parameters
     ----------
     max_norm : float
-        The maximum norm to enforce. Pass the ``max_norm`` of the
+        The maximum norm to enforce, at least 0. Pass the ``max_norm`` of the
         :class:`TaskEmbedding`. The limit applies to all task embeddings in
         the parameters.
 
@@ -71,6 +71,7 @@ def limit_task_embedding_norm(max_norm: float) -> optax.GradientTransformation:
     transformation : optax.GradientTransformation
         Transformation of the updates that requires the parameters.
     """
+    _check_max_norm(max_norm)
 
     def init_fn(params):
         del params
@@ -92,6 +93,11 @@ def limit_task_embedding_norm(max_norm: float) -> optax.GradientTransformation:
         return jax.tree_util.tree_map_with_path(limit, updates, params), state
 
     return optax.GradientTransformation(init_fn, update_fn)
+
+
+def _check_max_norm(max_norm: float):
+    if max_norm < 0:
+        raise ValueError(f"max_norm must be at least 0, but got {max_norm}.")
 
 
 def _is_task_embedding(path) -> bool:
@@ -153,7 +159,7 @@ class TaskEmbedding(nnx.Module):
         Random number generator.
 
     max_norm : float, optional
-        Maximum norm of each embedding.
+        Maximum norm of each embedding, at least 0.
 
     References
     ----------
@@ -175,6 +181,7 @@ class TaskEmbedding(nnx.Module):
         rngs: nnx.Rngs,
         max_norm: float = 1.0,
     ):
+        _check_max_norm(max_norm)
         embeddings = default_task_embedding_init(
             rngs.params(), (n_tasks, embedding_dim)
         )
@@ -186,9 +193,10 @@ class TaskEmbedding(nnx.Module):
     def embed(self, observation: jnp.ndarray) -> jnp.ndarray:
         """Returns the embedding of the task of each observation.
 
-        Outside of jit, invalid task IDs raise a ValueError. Inside of jit,
-        they can't be checked, so invalid task IDs give NaN embeddings, e.g.,
-        fractional task IDs or task IDs outside of [0, n_tasks).
+        Invalid task IDs raise a ValueError unless they are traced, e.g., in
+        jit or vmap. Traced task IDs can't be checked, so invalid ones give
+        NaN embeddings, e.g., fractional task IDs or task IDs outside of
+        [0, n_tasks).
 
         Parameters
         ----------
@@ -578,10 +586,21 @@ def create_mt_mrq_state(
     """Creates the state of MR.Q with task embeddings.
 
     The observations of env must have the task ID as first feature, see
-    :class:`ModelBasedMTEncoder`. The encoder optimizer limits the norm of
-    the task embeddings to max_task_embedding_norm with
+    :class:`ModelBasedMTEncoder`, and the observation space must bound it by
+    0 and n_tasks - 1 like :func:`~rl_blox.blox.multitask.task_id_observation`.
+    Otherwise, a ValueError is raised. The encoder optimizer limits the norm
+    of the task embeddings to max_task_embedding_norm with
     :func:`limit_task_embedding_norm`.
     """
+    # Jitted training can't check the task IDs, so check the bounds here
+    low = env.observation_space.low[0]
+    high = env.observation_space.high[0]
+    if low != 0 or high != n_tasks - 1:
+        raise ValueError(
+            "The first feature of the observations must be a task ID in "
+            f"[0, {n_tasks}), e.g., from task_id_observation, but the "
+            f"observation space bounds it by {low} and {high}."
+        )
     env.action_space.seed(seed)
 
     rngs = nnx.Rngs(seed)

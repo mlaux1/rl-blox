@@ -224,6 +224,13 @@ def test_limit_task_embedding_norm_with_split_parameters():
     assert_allclose(embedding_norms(q_net.layers[0]), 1.0, atol=1e-6)
 
 
+def test_negative_max_norm_raises():
+    with pytest.raises(ValueError, match="at least 0"):
+        TaskEmbedding(N_TASKS, 4, nnx.Rngs(0), max_norm=-1.0)
+    with pytest.raises(ValueError, match="at least 0"):
+        limit_task_embedding_norm(-1.0)
+
+
 def test_limit_task_embedding_norm_requires_parameters():
     tx = limit_task_embedding_norm(1.0)
     updates = {"task_embeddings": jnp.ones((2, 3))}
@@ -472,6 +479,22 @@ def test_mrq_with_task_embedding_under_uts():
     embeddings = encoder.task_embedding.task_embeddings[...]
     assert np.all(np.any(embeddings != initial_embedding, 1))
     assert np.all(embedding_norms(encoder.task_embedding) <= 1.0 + 1e-6)
+
+
+@pytest.mark.parametrize(
+    "context, n_tasks", [("parameters", N_TASKS), ("task_id", N_TASKS + 1)]
+)
+def test_mt_mrq_state_requires_task_id_observations(context, n_tasks):
+    task_set = DiscreteTaskSet(
+        gym.make("Pendulum-v1"),
+        lambda env, context: None,
+        np.array([[5.0], [10.0], [15.0]]),
+        context_aware=True,
+        context=context,
+    )
+
+    with pytest.raises(ValueError, match="must be a task ID"):
+        create_mt_mrq_state(task_set.get_task(0), n_tasks)
 
 
 def test_mt_mrq_state_uses_max_task_embedding_norm():
