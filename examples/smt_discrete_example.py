@@ -9,7 +9,10 @@ from flax import nnx
 from rl_blox.algorithm.ddqn import train_ddqn
 from rl_blox.algorithm.nature_dqn import train_nature_dqn
 from rl_blox.algorithm.smt import train_smt
-from rl_blox.blox.embedding.task_embedding import MTMLPQNetwork
+from rl_blox.blox.embedding.task_embedding import (
+    create_mlp_with_task_embedding,
+    limit_task_embedding_norm,
+)
 from rl_blox.blox.function_approximator.mlp import MLP
 from rl_blox.blox.multitask import DiscreteTaskSet
 from rl_blox.blox.replay_buffer import MultiTaskReplayBuffer, ReplayBuffer
@@ -32,19 +35,28 @@ def set_context(env, context):
     env.unwrapped.goal_velocity = context
 
 
-base_env = gym.make(env_name)
-contexts = np.linspace(0, 0.3, 11)[:, np.newaxis]
-
-train_set = DiscreteTaskSet(base_env, set_context, contexts, context_aware=True)
-eval_set = DiscreteTaskSet(
-    gym.make(env_name), set_context, contexts, context_aware=True
-)
-
 seed = 2
 verbose = 2
 # Backbone algorithm to use for SMT: "DDQN", "NDQN"
 backbone = "DDQN"
+# Observe the task parameters instead of learning task embeddings
 context_in_observation = False
+# Task embeddings need the task ID in the observations
+context = "parameters" if context_in_observation else "task_id"
+
+base_env = gym.make(env_name)
+contexts = np.linspace(0, 0.3, 11)[:, np.newaxis]
+
+train_set = DiscreteTaskSet(
+    base_env, set_context, contexts, context_aware=True, context=context
+)
+eval_set = DiscreteTaskSet(
+    gym.make(env_name),
+    set_context,
+    contexts,
+    context_aware=True,
+    context=context,
+)
 
 if verbose:
     print(
@@ -71,7 +83,7 @@ def create_q_net(seed):
             rngs=nnx.Rngs(seed),
         )
     else:
-        return MTMLPQNetwork(
+        return create_mlp_with_task_embedding(
             n_tasks=len(train_set),
             task_embedding_dim=10,
             n_features=env.observation_space.shape[0],
@@ -83,7 +95,12 @@ def create_q_net(seed):
 
 
 def create_optimizer(q_net):
-    return nnx.Optimizer(q_net, optax.adam(0.003), wrt=nnx.Param)
+    tx = optax.adam(0.003)
+    if not context_in_observation:
+        tx = optax.chain(
+            tx, limit_task_embedding_norm(q_net.layers[0].max_norm)
+        )
+    return nnx.Optimizer(q_net, tx, wrt=nnx.Param)
 
 
 q_net = create_q_net(seed)
@@ -131,7 +148,6 @@ result = train_smt(
     total_timesteps=200_000,
     solved_threshold=-110.0,
     unsolvable_threshold=-200.0,
-    task_selectables=None if context_in_observation else [q_net],
     episodes_per_task=20,
     # Up to 11 tasks x 200 steps per evaluation, due every 20000 steps, but
     # only performed between scheduling iterations (3 tasks x 20 episodes)
@@ -154,13 +170,13 @@ def policy(obs):
 
 
 base_env = gym.make(env_name, render_mode="human")
-test_set = DiscreteTaskSet(base_env, set_context, contexts, context_aware=True)
+test_set = DiscreteTaskSet(
+    base_env, set_context, contexts, context_aware=True, context=context
+)
 
 for task_id in range(len(test_set)):
     print(f"Evaluating task {task_id}")
     env = test_set.get_task(task_id)
-    if not context_in_observation:
-        q_net.select_task(task_id)
     done = False
     infos = {}
     obs, _ = env.reset()
