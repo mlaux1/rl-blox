@@ -14,8 +14,9 @@ from rl_blox.algorithm.mrq import train_mrq
 from rl_blox.algorithm.uniform_task_sampling import train_uts
 from rl_blox.blox.embedding.task_embedding import (
     ModelBasedMTEncoder,
-    MTMLPQNetwork,
+    TaskEmbedding,
     clip_embedding_norm,
+    create_mlp_with_task_embedding,
     create_mt_mrq_state,
     limit_task_embedding_norm,
 )
@@ -30,9 +31,9 @@ from rl_blox.blox.target_net import hard_target_net_update
 N_TASKS = 3
 
 
-def make_q_net(seed=0, n_tasks=N_TASKS):
-    return MTMLPQNetwork(
-        n_tasks=n_tasks,
+def make_q_net(seed=0):
+    return create_mlp_with_task_embedding(
+        n_tasks=N_TASKS,
         task_embedding_dim=4,
         n_features=3,
         n_outputs=2,
@@ -47,8 +48,8 @@ def make_observations(task_ids, seed=0):
     return jnp.asarray(np.column_stack((task_ids, features)), jnp.float32)
 
 
-def embedding_norms(q_net):
-    return jnp.linalg.norm(q_net._task_embedding.embedding[...], axis=-1)
+def embedding_norms(task_embedding):
+    return jnp.linalg.norm(task_embedding.task_embeddings[...], axis=-1)
 
 
 @nnx.jit
@@ -57,6 +58,53 @@ def sgd_step(optimizer, q_net, observations):
         return -jnp.sum(q_net(observations))
 
     optimizer.update(q_net, nnx.grad(loss)(q_net))
+
+
+def test_task_embedding_replaces_task_id():
+    task_embedding = TaskEmbedding(N_TASKS, 4, nnx.Rngs(0))
+    observations = make_observations([0, 2, 1, 0])
+
+    features = task_embedding(observations)
+
+    table = clip_embedding_norm(task_embedding.task_embeddings[...], 1.0)
+    assert_array_equal(features[:, :2], observations[:, 1:])
+    assert_array_equal(features[:, 2:], table[np.array([0, 2, 1, 0])])
+    assert_array_equal(task_embedding.embed(observations), features[:, 2:])
+    assert np.all(embedding_norms(task_embedding) <= 1.0 + 1e-6)
+
+
+def test_task_embedding_clips_norm_at_lookup():
+    task_embedding = TaskEmbedding(N_TASKS, 4, nnx.Rngs(0))
+    task_embedding.task_embeddings[...] = jnp.array(
+        [[3.0, 4.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.3, 0.4]]
+    )
+    observations = make_observations([0, 1, 2])
+
+    embedding = task_embedding.embed(observations)
+
+    assert_allclose(embedding[0], [0.6, 0.8, 0.0, 0.0], rtol=1e-6)
+    assert_array_equal(embedding[1:], task_embedding.task_embeddings[1:])
+
+    def loss(task_embedding):
+        return jnp.sum(task_embedding.embed(observations))
+
+    grads = nnx.grad(loss)(task_embedding)
+    assert all(np.all(np.isfinite(leaf)) for leaf in jax.tree.leaves(grads))
+
+
+@pytest.mark.parametrize("task_id", [0.5, -1.0, N_TASKS])
+def test_invalid_task_ids_raise(task_id):
+    task_embedding = TaskEmbedding(N_TASKS, 4, nnx.Rngs(0))
+    observations = make_observations([0, task_id])
+
+    with pytest.raises(ValueError, match=f"got {task_id}"):
+        task_embedding(observations)
+
+
+def test_single_task_with_unbatched_observation():
+    task_embedding = TaskEmbedding(1, 4, nnx.Rngs(0))
+
+    assert task_embedding(make_observations([0])[0]).shape == (6,)
 
 
 def test_mixed_batch_equals_row_wise():
@@ -89,10 +137,6 @@ def test_target_matches_online_after_hard_update():
     assert_array_equal(q_net(observations), q_target_net(observations))
 
 
-def test_embedding_norm_is_limited_at_init():
-    assert np.all(embedding_norms(make_q_net()) <= 1.0 + 1e-6)
-
-
 def test_limit_task_embedding_norm():
     observations = make_observations(np.arange(N_TASKS).repeat(2))
     q_nets = []
@@ -105,17 +149,17 @@ def test_limit_task_embedding_norm():
         q_nets.append(q_net)
     unlimited, limited = q_nets
 
-    assert np.all(embedding_norms(unlimited) > 1.1)
-    assert_allclose(embedding_norms(limited), 1.0, atol=1e-6)
+    assert np.all(embedding_norms(unlimited.layers[0]) > 1.1)
+    assert_allclose(embedding_norms(limited.layers[0]), 1.0, atol=1e-6)
     # The directions of the embeddings and the other parameters are kept
     assert_allclose(
-        limited._task_embedding.embedding[...],
-        clip_embedding_norm(unlimited._task_embedding.embedding[...], 1.0),
+        limited.layers[0].task_embeddings[...],
+        clip_embedding_norm(unlimited.layers[0].task_embeddings[...], 1.0),
         atol=1e-6,
     )
     for a, b in zip(
-        jax.tree.leaves(nnx.state(unlimited._q)),
-        jax.tree.leaves(nnx.state(limited._q)),
+        jax.tree.leaves(nnx.state(unlimited.layers[1])),
+        jax.tree.leaves(nnx.state(limited.layers[1])),
         strict=True,
     ):
         assert_array_equal(a, b)
@@ -123,37 +167,9 @@ def test_limit_task_embedding_norm():
 
 def test_limit_task_embedding_norm_requires_parameters():
     tx = limit_task_embedding_norm()
-    updates = {"embedding": jnp.ones((2, 3))}
+    updates = {"task_embeddings": jnp.ones((2, 3))}
     with pytest.raises(ValueError, match="requires the parameters"):
         tx.update(updates, tx.init(updates))
-
-
-def test_lookup_clips_embedding_norm():
-    q_net = make_q_net()
-    q_net._task_embedding.embedding[...] = jnp.array(
-        [[3.0, 4.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.3, 0.4]]
-    )
-    observations = make_observations([0, 1, 2])
-
-    embedding = q_net.task_embedding(observations)
-
-    assert_allclose(embedding[0], [0.6, 0.8, 0.0, 0.0], rtol=1e-6)
-    assert_array_equal(embedding[1:], q_net._task_embedding.embedding[1:])
-
-    def loss(q_net):
-        return jnp.sum(q_net(observations))
-
-    grads = nnx.grad(loss)(q_net)
-    assert all(np.all(np.isfinite(leaf)) for leaf in jax.tree.leaves(grads))
-
-
-@pytest.mark.parametrize("task_id", [0.5, -1.0, N_TASKS])
-def test_invalid_task_ids_raise(task_id):
-    q_net = make_q_net()
-    observations = make_observations([0, task_id])
-
-    with pytest.raises(ValueError, match=f"got {task_id}"):
-        q_net(observations)
 
 
 def test_one_compilation_for_all_tasks():
@@ -172,12 +188,6 @@ def test_one_compilation_for_all_tasks():
     assert n_traces == 1
 
 
-def test_single_task_with_unbatched_observation():
-    q_net = make_q_net(n_tasks=1)
-
-    assert q_net(make_observations([0])[0]).shape == (2,)
-
-
 def test_ddqn_with_task_embedding_under_uts():
     def set_length(env, context):
         env.unwrapped.length = context[0]
@@ -190,7 +200,7 @@ def test_ddqn_with_task_embedding_under_uts():
         context="task_id",
     )
     env = task_set.get_task(0)
-    q_net = MTMLPQNetwork(
+    q_net = create_mlp_with_task_embedding(
         n_tasks=len(task_set),
         task_embedding_dim=4,
         n_features=env.observation_space.shape[0],
@@ -199,7 +209,7 @@ def test_ddqn_with_task_embedding_under_uts():
         activation="relu",
         rngs=nnx.Rngs(0),
     )
-    initial_embedding = q_net._task_embedding.embedding[...]
+    initial_embedding = q_net.layers[0].task_embeddings[...]
     optimizer = nnx.Optimizer(
         q_net,
         optax.chain(optax.adam(1e-2), limit_task_embedding_norm()),
@@ -233,9 +243,9 @@ def test_ddqn_with_task_embedding_under_uts():
         assert np.all(observations[:, 0] == task_id)
     # Mixed batches train the embeddings of all tasks
     assert np.all(
-        np.any(q_net._task_embedding.embedding[...] != initial_embedding, 1)
+        np.any(q_net.layers[0].task_embeddings[...] != initial_embedding, 1)
     )
-    assert np.all(embedding_norms(q_net) <= 1.0 + 1e-6)
+    assert np.all(embedding_norms(q_net.layers[0]) <= 1.0 + 1e-6)
 
 
 def make_encoder():
@@ -277,7 +287,7 @@ def test_encoder_mixed_batch_equals_row_wise():
         for output, row_output in zip(outputs, row_outputs, strict=True):
             assert_allclose(row_output[0], output[i], rtol=1e-5, atol=1e-6)
     # The task embedding is passed on in zs, zsa, and the predicted next zs
-    embedding = encoder.task_embedding(observations)
+    embedding = encoder.task_embedding.embed(observations)
     for output in (outputs[0], outputs[1], outputs[3]):
         assert_array_equal(output[:, -4:], embedding)
 
@@ -351,22 +361,23 @@ def test_mt_mrq_encoder_optimizer_limits_task_embedding_norm():
 
     def loss(encoder):
         # Pushes the embeddings outwards
-        return -jnp.sum(jnp.square(encoder._task_embedding.embedding[...]))
+        embeddings = encoder.task_embedding.task_embeddings[...]
+        return -jnp.sum(jnp.square(embeddings))
 
     state.encoder_optimizer.update(encoder, nnx.grad(loss)(encoder))
     unlimited_optimizer.update(
         unlimited_encoder, nnx.grad(loss)(unlimited_encoder)
     )
 
-    assert np.all(embedding_norms(unlimited_encoder) > 1.0 + 5e-5)
-    assert np.all(embedding_norms(encoder) <= 1.0 + 1e-6)
+    assert np.all(embedding_norms(unlimited_encoder.task_embedding) > 1 + 5e-5)
+    assert np.all(embedding_norms(encoder.task_embedding) <= 1.0 + 1e-6)
 
 
 def test_mrq_with_task_embedding_under_uts():
     task_set = make_mt_mrq_task_set()
     state = make_mt_mrq_state(task_set.get_task(0))
     encoder = state.policy_with_encoder.encoder
-    initial_embedding = encoder._task_embedding.embedding[...]
+    initial_embedding = encoder.task_embedding.task_embeddings[...]
     replay_buffer = MultiTaskReplayBuffer(
         SubtrajectoryReplayBufferPER(1_000, horizon=5), len(task_set)
     )
@@ -399,7 +410,6 @@ def test_mrq_with_task_embedding_under_uts():
         assert len(observations) > 0
         assert np.all(observations[:, 0] == task_id)
     # Mixed batches train the embeddings of all tasks
-    assert np.all(
-        np.any(encoder._task_embedding.embedding[...] != initial_embedding, 1)
-    )
-    assert np.all(embedding_norms(encoder) <= 1.0 + 1e-6)
+    embeddings = encoder.task_embedding.task_embeddings[...]
+    assert np.all(np.any(embeddings != initial_embedding, 1))
+    assert np.all(embedding_norms(encoder.task_embedding) <= 1.0 + 1e-6)

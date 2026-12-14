@@ -48,31 +48,13 @@ def _norm_scale(embedding: jnp.ndarray, max_norm: float) -> jnp.ndarray:
     return jnp.where(too_long, max_norm / (norm + 1e-7), 1.0)
 
 
-def embedding_renorm(embedding: nnx.Embed, max_norm: float) -> None:
-    """Renormalizes the embedding to have a maximum norm of max_norm.
-
-    This mimics the behavior of torch.nn.Embedding with max_norm.
-
-    Parameters
-    ----------
-    embedding : nnx.Embed
-        The embedding to renormalize.
-
-    max_norm : float
-        The maximum norm to enforce.
-    """
-    embedding.embedding[...] = clip_embedding_norm(
-        embedding.embedding[...], max_norm
-    )
-
-
 def limit_task_embedding_norm(
     max_norm: float = 1.0,
 ) -> optax.GradientTransformation:
     """Limits the norm of the task embeddings after each optimizer step.
 
-    Chain this transformation after the optimizer of a module with task
-    embeddings, e.g., ``optax.chain(optax.adam(1e-3),
+    Chain this transformation after the optimizer of a module that contains
+    a :class:`TaskEmbedding`, e.g., ``optax.chain(optax.adam(1e-3),
     limit_task_embedding_norm())``. After each step, task embeddings with a
     norm above max_norm are scaled down to max_norm like in
     :func:`clip_embedding_norm`. Other parameters are not changed.
@@ -80,8 +62,8 @@ def limit_task_embedding_norm(
     Parameters
     ----------
     max_norm : float, optional
-        The maximum norm to enforce, usually the module's
-        ``max_task_embedding_norm``.
+        The maximum norm to enforce, usually the ``max_norm`` of the
+        :class:`TaskEmbedding`.
 
     Returns
     -------
@@ -113,7 +95,7 @@ def limit_task_embedding_norm(
 
 def _is_task_embedding(path) -> bool:
     keys = [getattr(key, "key", getattr(key, "name", None)) for key in path]
-    return keys[-2:] == ["_task_embedding", "embedding"]
+    return keys[-1:] == ["task_embeddings"]
 
 
 def _task_ids(observation: jnp.ndarray, n_tasks: int) -> jnp.ndarray:
@@ -139,29 +121,117 @@ def _task_ids(observation: jnp.ndarray, n_tasks: int) -> jnp.ndarray:
     return jnp.round(task_id).astype(jnp.int32)
 
 
-def _lookup_task_embedding(
-    task_embedding: nnx.Embed, observation: jnp.ndarray, max_norm: float
-) -> jnp.ndarray:
-    task_id = _task_ids(observation, task_embedding.num_embeddings)
-    # nnx.Embed with one embedding does not support unbatched inputs
-    embedding = jnp.take(task_embedding.embedding[...], task_id, 0)
-    return clip_embedding_norm(embedding, max_norm)
+class TaskEmbedding(nnx.Module):
+    """Learned embeddings of the tasks.
 
-
-class MTMLPQNetwork(nnx.Module):
-    """Q network for multitask setting with standard MLP.
-
-    The Q network learns an embedding of the tasks, following TD-MPC2 [1]_.
     The first feature of each observation is the ID of its task, e.g., from
     :func:`~rl_blox.blox.multitask.task_id_observation` or a
     :class:`~rl_blox.blox.multitask.DiscreteTaskSet` with
-    ``context="task_id"``. The network replaces it with the embedding of the
-    task, so a batch can mix tasks.
+    ``context="task_id"``. This module looks up the embedding of each
+    observation's task, so a batch can mix tasks. Called on observations, it
+    replaces the task ID with the embedding, e.g., as the first layer of
+    :func:`create_mlp_with_task_embedding`.
 
-    The norm of the embeddings is limited to max_task_embedding_norm. To keep
-    the learned embeddings within this limit, chain
+    Following TD-MPC2 [1]_, the norm of the embeddings is limited to max_norm.
+    To keep the learned embeddings within this limit, chain
     :func:`limit_task_embedding_norm` after the optimizer. Embeddings above
     the limit are also scaled down when they are looked up.
+
+    Parameters
+    ----------
+    n_tasks : int
+        Number of tasks.
+
+    embedding_dim : int
+        Number of features of each embedding.
+
+    rngs : nnx.Rngs
+        Random number generator.
+
+    max_norm : float, optional
+        Maximum norm of each embedding.
+
+    References
+    ----------
+    .. [1] Hansen, N., Su, H., Wang, X. (2024). TD-MPC2: Scalable, Robust
+       World Models for Continuous Control. In International Conference on
+       Learning Representations (ICLR). https://arxiv.org/abs/2310.16828
+    """
+
+    task_embeddings: nnx.Param
+    """Embeddings of the tasks, shape (n_tasks, embedding_dim)."""
+
+    max_norm: float
+    """Maximum norm of each embedding."""
+
+    def __init__(
+        self,
+        n_tasks: int,
+        embedding_dim: int,
+        rngs: nnx.Rngs,
+        max_norm: float = 1.0,
+    ):
+        embeddings = default_task_embedding_init(
+            rngs.params(), (n_tasks, embedding_dim)
+        )
+        self.task_embeddings = nnx.Param(
+            clip_embedding_norm(embeddings, max_norm)
+        )
+        self.max_norm = max_norm
+
+    def embed(self, observation: jnp.ndarray) -> jnp.ndarray:
+        """Returns the embedding of the task of each observation.
+
+        Parameters
+        ----------
+        observation : array, shape (..., n_features)
+            Observations with the task ID as first feature.
+
+        Returns
+        -------
+        embedding : array, shape (..., embedding_dim)
+            Task embeddings with a norm of at most max_norm.
+        """
+        embeddings = self.task_embeddings[...]
+        task_id = _task_ids(observation, embeddings.shape[0])
+        return clip_embedding_norm(
+            jnp.take(embeddings, task_id, axis=0), self.max_norm
+        )
+
+    def __call__(self, observation: jnp.ndarray) -> jnp.ndarray:
+        """Replaces the task ID of each observation with its embedding.
+
+        Parameters
+        ----------
+        observation : array, shape (..., n_features)
+            Observations with the task ID as first feature.
+
+        Returns
+        -------
+        features : array, shape (..., n_features - 1 + embedding_dim)
+            Observations without the task ID, followed by the embedding.
+        """
+        return jnp.concatenate(
+            (observation[..., 1:], self.embed(observation)), axis=-1
+        )
+
+
+def create_mlp_with_task_embedding(
+    n_tasks: int,
+    task_embedding_dim: int,
+    n_features: int,
+    n_outputs: int,
+    hidden_nodes: list[int],
+    activation: str,
+    rngs: nnx.Rngs,
+    max_task_embedding_norm: float = 1.0,
+) -> nnx.Sequential:
+    """Creates an MLP that gets a learned embedding of the task.
+
+    The MLP gets the observations with the task ID replaced by the embedding
+    of the task, see :class:`TaskEmbedding`. For example, it can be the Q
+    network of DQN or DDQN for multiple tasks. Chain
+    :func:`limit_task_embedding_norm` after its optimizer.
 
     Parameters
     ----------
@@ -187,95 +257,39 @@ class MTMLPQNetwork(nnx.Module):
     rngs : nnx.Rngs
         Random number generator.
 
-    max_task_embedding_norm : float
+    max_task_embedding_norm : float, optional
         Maximum norm for the task embedding.
 
-    References
-    ----------
-    .. [1] Hansen, N., Su, H., Wang, X. (2024). TD-MPC2: Scalable, Robust
-       World Models for Continuous Control. In International Conference on
-       Learning Representations (ICLR). https://arxiv.org/abs/2310.16828
+    Returns
+    -------
+    mlp : nnx.Sequential
+        The task embedding followed by the MLP.
     """
-
-    _task_embedding: nnx.Embed
-    """Embedding layer for the task."""
-
-    _q: MLP
-    """Q network."""
-
-    max_task_embedding_norm: float
-    """Maximum norm for the task embedding."""
-
-    def __init__(
-        self,
-        n_tasks: int,
-        task_embedding_dim: int,
-        n_features: int,
-        n_outputs: int,
-        hidden_nodes: list[int],
-        activation: str,
-        rngs: nnx.Rngs,
-        max_task_embedding_norm: float = 1.0,
-    ):
-        self._task_embedding = nnx.Embed(
-            num_embeddings=n_tasks,
-            features=task_embedding_dim,
-            rngs=rngs,
-            embedding_init=default_task_embedding_init,
-        )
-        self.max_task_embedding_norm = max_task_embedding_norm
-        embedding_renorm(self._task_embedding, max_norm=max_task_embedding_norm)
-        self._q = MLP(
-            n_features=n_features - 1 + task_embedding_dim,
-            n_outputs=n_outputs,
-            hidden_nodes=hidden_nodes,
-            activation=activation,
-            rngs=rngs,
-        )
-
-    def task_embedding(self, observation: jnp.ndarray) -> jnp.ndarray:
-        """Returns the embedding of the task of each observation.
-
-        Parameters
-        ----------
-        observation : array, shape (..., n_features)
-            Observations with the task ID as first feature.
-
-        Returns
-        -------
-        embedding : array, shape (..., task_embedding_dim)
-            Task embeddings with a norm of at most max_task_embedding_norm.
-        """
-        return _lookup_task_embedding(
-            self._task_embedding, observation, self.max_task_embedding_norm
-        )
-
-    def __call__(self, observation: jnp.ndarray) -> jnp.ndarray:
-        return self._q(
-            jnp.concatenate(
-                (observation[..., 1:], self.task_embedding(observation)),
-                axis=-1,
-            )
-        )
+    return nnx.Sequential(
+        TaskEmbedding(
+            n_tasks, task_embedding_dim, rngs, max_task_embedding_norm
+        ),
+        MLP(
+            n_features - 1 + task_embedding_dim,
+            n_outputs,
+            hidden_nodes,
+            activation,
+            rngs,
+        ),
+    )
 
 
 class ModelBasedMTEncoder(nnx.Module):
     r"""Encoder for the MR.Q algorithm in multitask setting.
 
-    The encoder learns an embedding of the tasks, following TD-MPC2 [1]_.
-    The first feature of each observation is the ID of its task, e.g., from
-    :func:`~rl_blox.blox.multitask.task_id_observation` or a
-    :class:`~rl_blox.blox.multitask.DiscreteTaskSet` with
-    ``context="task_id"``. :meth:`encode_zs` replaces it with the embedding of
-    the task and appends the embedding to the latent state representation,
-    where :meth:`encode_zsa` and :meth:`model_head` find it. So a batch can
-    mix tasks.
-
-    The norm of the embeddings is limited to max_task_embedding_norm. To keep
-    the learned embeddings within this limit, chain
-    :func:`limit_task_embedding_norm` after the optimizer, as
-    ``create_mt_mrq_state`` does. Embeddings above the limit are also
-    scaled down when they are looked up.
+    The encoder learns an embedding of the tasks with a
+    :class:`TaskEmbedding`, following TD-MPC2 [1]_. The first feature of each
+    observation is the ID of its task. :meth:`encode_zs` replaces it with the
+    embedding of the task and appends the embedding to the latent state
+    representation, where :meth:`encode_zsa` and :meth:`model_head` find it.
+    So a batch can mix tasks. To keep the learned embeddings within their
+    norm limit, chain :func:`limit_task_embedding_norm` after the optimizer,
+    as ``create_mt_mrq_state`` does.
 
     Parameters
     ----------
@@ -323,8 +337,8 @@ class ModelBasedMTEncoder(nnx.Module):
        Learning Representations (ICLR). https://arxiv.org/abs/2310.16828
     """
 
-    _task_embedding: nnx.Embed
-    """Embedding layer for the task."""
+    task_embedding: TaskEmbedding
+    """Embeddings of the tasks."""
 
     zs: LayerNormMLP
     """Maps observations to latent state representations (nonlinear)."""
@@ -347,9 +361,6 @@ class ModelBasedMTEncoder(nnx.Module):
     zs_layer_norm: nnx.LayerNorm
     """Layer normalization for the latent state representation."""
 
-    max_task_embedding_norm: float
-    """Maximum norm for the task embedding."""
-
     def __init__(
         self,
         n_tasks: int,
@@ -365,15 +376,9 @@ class ModelBasedMTEncoder(nnx.Module):
         rngs: nnx.Rngs,
         max_task_embedding_norm: float = 1.0,
     ):
-        self._task_embedding = nnx.Embed(
-            num_embeddings=n_tasks,
-            features=task_embedding_dim,
-            rngs=rngs,
-            embedding_init=default_task_embedding_init,
+        self.task_embedding = TaskEmbedding(
+            n_tasks, task_embedding_dim, rngs, max_task_embedding_norm
         )
-        self.max_task_embedding_norm = max_task_embedding_norm
-        embedding_renorm(self._task_embedding, max_norm=max_task_embedding_norm)
-
         self.zs = LayerNormMLP(
             n_state_features - 1 + task_embedding_dim,
             zs_dim,
@@ -403,23 +408,6 @@ class ModelBasedMTEncoder(nnx.Module):
         self.zs_dim = zs_dim
         self.activation = getattr(nnx, activation)
         self.zs_layer_norm = nnx.LayerNorm(num_features=zs_dim, rngs=rngs)
-
-    def task_embedding(self, observation: jnp.ndarray) -> jnp.ndarray:
-        """Returns the embedding of the task of each observation.
-
-        Parameters
-        ----------
-        observation : array, shape (..., n_state_features)
-            Observations with the task ID as first feature.
-
-        Returns
-        -------
-        embedding : array, shape (..., task_embedding_dim)
-            Task embeddings with a norm of at most max_task_embedding_norm.
-        """
-        return _lookup_task_embedding(
-            self._task_embedding, observation, self.max_task_embedding_norm
-        )
 
     def encode_zsa(self, zs: jnp.ndarray, action: jnp.ndarray) -> jnp.ndarray:
         """Encodes the state and action into latent representation.
@@ -459,7 +447,7 @@ class ModelBasedMTEncoder(nnx.Module):
         zs : array, shape (n_samples, zs_dim + task_embedding_dim)
             Latent state representation with the task embedding.
         """
-        embedding = self.task_embedding(observation)
+        embedding = self.task_embedding.embed(observation)
         zs = self.zs(
             jnp.concatenate((observation[..., 1:], embedding), axis=-1)
         )
@@ -597,7 +585,7 @@ def create_mt_mrq_state(
                 weight_decay=encoder_weight_decay,
             ),
             limit_task_embedding_norm(
-                policy_with_encoder.encoder.max_task_embedding_norm
+                policy_with_encoder.encoder.task_embedding.max_norm
             ),
         ),
         wrt=nnx.Param,

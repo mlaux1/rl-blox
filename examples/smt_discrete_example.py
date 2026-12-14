@@ -10,7 +10,7 @@ from rl_blox.algorithm.ddqn import train_ddqn
 from rl_blox.algorithm.nature_dqn import train_nature_dqn
 from rl_blox.algorithm.smt import train_smt
 from rl_blox.blox.embedding.task_embedding import (
-    MTMLPQNetwork,
+    create_mlp_with_task_embedding,
     limit_task_embedding_norm,
 )
 from rl_blox.blox.function_approximator.mlp import MLP
@@ -83,7 +83,7 @@ def create_q_net(seed):
             rngs=nnx.Rngs(seed),
         )
     else:
-        return MTMLPQNetwork(
+        return create_mlp_with_task_embedding(
             n_tasks=len(train_set),
             task_embedding_dim=10,
             n_features=env.observation_space.shape[0],
