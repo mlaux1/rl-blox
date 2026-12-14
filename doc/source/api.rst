@@ -108,6 +108,8 @@ Functional Blox
    embedding.model_based_encoder.update_model_based_encoder
    embedding.model_based_encoder.model_based_encoder_loss
    embedding.model_based_encoder.policy_with_encoder_value
+   embedding.task_embedding.clip_embedding_norm
+   embedding.task_embedding.limit_task_embedding_norm
    checkpointing.assess_performance_and_checkpoint
    target_net.soft_target_net_update
    target_net.hard_target_net_update
@@ -167,6 +169,7 @@ Data Blox
    embedding.sale.DeterministicSALEPolicy
    embedding.model_based_encoder.ModelBasedEncoder
    embedding.model_based_encoder.DeterministicPolicyWithEncoder
+   embedding.task_embedding.MTMLPQNetwork
    checkpointing.CheckpointState
    replay_buffer.ReplayBuffer
    replay_buffer.LAP

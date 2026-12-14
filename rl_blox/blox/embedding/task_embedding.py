@@ -2,13 +2,14 @@ from collections import namedtuple
 from collections.abc import Callable
 
 import gymnasium as gym
+import jax
 import jax.numpy as jnp
 import optax
 from flax import nnx
 
 from ..double_qnet import ContinuousClippedDoubleQNet
-from ..function_approximator.mlp import MLP
 from ..function_approximator.layer_norm_mlp import LayerNormMLP, default_init
+from ..function_approximator.mlp import MLP
 from ..function_approximator.policy_head import DeterministicTanhPolicy
 from ..multitask import TaskSelectionMixin
 from ..preprocessing import make_two_hot_bins
@@ -17,7 +18,38 @@ from .model_based_encoder import DeterministicPolicyWithEncoder
 default_task_embedding_init = nnx.initializers.normal(stddev=1.0)
 
 
-def embedding_renorm(embedding, max_norm):
+def clip_embedding_norm(embedding: jnp.ndarray, max_norm: float) -> jnp.ndarray:
+    """Scales embeddings with a norm above max_norm down to max_norm.
+
+    Like in ``torch.nn.Embedding`` with ``max_norm``, embeddings with a larger
+    norm are scaled by ``max_norm / (norm + 1e-7)``. The gradient is finite,
+    also for zero embeddings.
+
+    Parameters
+    ----------
+    embedding : array, shape (..., n_features)
+        Embeddings along the last axis.
+
+    max_norm : float
+        The maximum norm to enforce.
+
+    Returns
+    -------
+    embedding : array, shape (..., n_features)
+        Embeddings with a norm of at most max_norm.
+    """
+    return embedding * _norm_scale(embedding, max_norm)
+
+
+def _norm_scale(embedding: jnp.ndarray, max_norm: float) -> jnp.ndarray:
+    squared_norm = jnp.sum(jnp.square(embedding), axis=-1, keepdims=True)
+    too_long = squared_norm > max_norm**2
+    # The maximum avoids the infinite gradient of the square root at 0
+    norm = jnp.sqrt(jnp.maximum(squared_norm, max_norm**2))
+    return jnp.where(too_long, max_norm / (norm + 1e-7), 1.0)
+
+
+def embedding_renorm(embedding: nnx.Embed, max_norm: float) -> None:
     """Renormalizes the embedding to have a maximum norm of max_norm.
 
     This mimics the behavior of torch.nn.Embedding with max_norm.
@@ -30,13 +62,82 @@ def embedding_renorm(embedding, max_norm):
     max_norm : float
         The maximum norm to enforce.
     """
-    norm = jnp.linalg.norm(embedding.embedding.value, axis=1)[:, jnp.newaxis]
-    scale = max_norm / (norm + 1e-7)
-    embedding.embedding.value = jnp.where(
-        norm > max_norm,
-        embedding.embedding.value * scale,
-        embedding.embedding.value,
+    embedding.embedding[...] = clip_embedding_norm(
+        embedding.embedding[...], max_norm
     )
+
+
+def limit_task_embedding_norm(
+    max_norm: float = 1.0,
+) -> optax.GradientTransformation:
+    """Limits the norm of the task embeddings after each optimizer step.
+
+    Chain this transformation after the optimizer of a module with task
+    embeddings, e.g., ``optax.chain(optax.adam(1e-3),
+    limit_task_embedding_norm())``. After each step, task embeddings with a
+    norm above max_norm are scaled down to max_norm like in
+    :func:`clip_embedding_norm`. Other parameters are not changed.
+
+    Parameters
+    ----------
+    max_norm : float, optional
+        The maximum norm to enforce, usually the module's
+        ``max_task_embedding_norm``.
+
+    Returns
+    -------
+    transformation : optax.GradientTransformation
+        Transformation of the updates that requires the parameters.
+    """
+
+    def init_fn(params):
+        del params
+        return optax.EmptyState()
+
+    def update_fn(updates, state, params=None):
+        if params is None:
+            raise ValueError(
+                "limit_task_embedding_norm requires the parameters."
+            )
+
+        def limit(path, update, param):
+            if not _is_task_embedding(path):
+                return update
+            new_param = param + update
+            scale = _norm_scale(new_param, max_norm)
+            return jnp.where(scale < 1.0, new_param * scale - param, update)
+
+        return jax.tree_util.tree_map_with_path(limit, updates, params), state
+
+    return optax.GradientTransformation(init_fn, update_fn)
+
+
+def _is_task_embedding(path) -> bool:
+    keys = [getattr(key, "key", getattr(key, "name", None)) for key in path]
+    return keys[-2:] == ["_task_embedding", "embedding"]
+
+
+def _task_ids(observation: jnp.ndarray, n_tasks: int) -> jnp.ndarray:
+    """Reads the task IDs from the first feature of the observations.
+
+    Concrete observations are checked. Traced observations, e.g., in a
+    jitted function, can't be checked.
+    """
+    task_id = observation[..., 0]
+    if not isinstance(task_id, jax.core.Tracer):
+        valid = (
+            (task_id == jnp.round(task_id))
+            & (task_id >= 0)
+            & (task_id < n_tasks)
+        )
+        if not jnp.all(valid):
+            invalid = jnp.ravel(task_id)[~jnp.ravel(valid)][0]
+            raise ValueError(
+                "The first feature of each observation must be a task ID in "
+                f"[0, {n_tasks}), e.g., from task_id_observation, but got "
+                f"{invalid}."
+            )
+    return jnp.round(task_id).astype(jnp.int32)
 
 
 def concatenate_embedding(x, embedding):
@@ -47,10 +148,20 @@ def concatenate_embedding(x, embedding):
     return jnp.concatenate((x, embedding), axis=-1)
 
 
-class MTMLPQNetwork(nnx.Module, TaskSelectionMixin):
+class MTMLPQNetwork(nnx.Module):
     """Q network for multitask setting with standard MLP.
 
-    The Q network automatically learns an embedding of the tasks.
+    The Q network learns an embedding of the tasks, following TD-MPC2 [1]_.
+    The first feature of each observation is the ID of its task, e.g., from
+    :func:`~rl_blox.blox.multitask.task_id_observation` or a
+    :class:`~rl_blox.blox.multitask.DiscreteTaskSet` with
+    ``context="task_id"``. The network replaces it with the embedding of the
+    task, so a batch can mix tasks.
+
+    The norm of the embeddings is limited to max_task_embedding_norm. To keep
+    the learned embeddings within this limit, chain
+    :func:`limit_task_embedding_norm` after the optimizer. Embeddings above
+    the limit are also scaled down when they are looked up.
 
     Parameters
     ----------
@@ -61,7 +172,7 @@ class MTMLPQNetwork(nnx.Module, TaskSelectionMixin):
         Number of features in task embedding.
 
     n_features : int
-        Number of features.
+        Number of features of the observations, including the task ID.
 
     n_outputs : int
         Number of output components.
@@ -78,12 +189,18 @@ class MTMLPQNetwork(nnx.Module, TaskSelectionMixin):
 
     max_task_embedding_norm : float
         Maximum norm for the task embedding.
+
+    References
+    ----------
+    .. [1] Hansen, N., Su, H., Wang, X. (2024). TD-MPC2: Scalable, Robust
+       World Models for Continuous Control. In International Conference on
+       Learning Representations (ICLR). https://arxiv.org/abs/2310.16828
     """
 
     _task_embedding: nnx.Embed
     """Embedding layer for the task."""
 
-    _q : MLP
+    _q: MLP
     """Q network."""
 
     max_task_embedding_norm: float
@@ -100,7 +217,6 @@ class MTMLPQNetwork(nnx.Module, TaskSelectionMixin):
         rngs: nnx.Rngs,
         max_task_embedding_norm: float = 1.0,
     ):
-        super().__init__()
         self._task_embedding = nnx.Embed(
             num_embeddings=n_tasks,
             features=task_embedding_dim,
@@ -110,33 +226,38 @@ class MTMLPQNetwork(nnx.Module, TaskSelectionMixin):
         self.max_task_embedding_norm = max_task_embedding_norm
         embedding_renorm(self._task_embedding, max_norm=max_task_embedding_norm)
         self._q = MLP(
-            n_features=n_features + task_embedding_dim,
+            n_features=n_features - 1 + task_embedding_dim,
             n_outputs=n_outputs,
             hidden_nodes=hidden_nodes,
             activation=activation,
             rngs=rngs,
         )
 
-    def select_task(self, task_id: int) -> None:
-        """Selects the task.
+    def task_embedding(self, observation: jnp.ndarray) -> jnp.ndarray:
+        """Returns the embedding of the task of each observation.
 
         Parameters
         ----------
-        task_id : int
-            Index of the task to select.
+        observation : array, shape (..., n_features)
+            Observations with the task ID as first feature.
+
+        Returns
+        -------
+        embedding : array, shape (..., task_embedding_dim)
+            Task embeddings with a norm of at most max_task_embedding_norm.
         """
-        super().select_task(task_id)
-        embedding_renorm(
-            self._task_embedding, max_norm=self.max_task_embedding_norm
+        task_id = _task_ids(observation, self._task_embedding.num_embeddings)
+        # nnx.Embed with one embedding does not support unbatched inputs
+        embedding = jnp.take(self._task_embedding.embedding[...], task_id, 0)
+        return clip_embedding_norm(embedding, self.max_task_embedding_norm)
+
+    def __call__(self, observation: jnp.ndarray) -> jnp.ndarray:
+        return self._q(
+            jnp.concatenate(
+                (observation[..., 1:], self.task_embedding(observation)),
+                axis=-1,
+            )
         )
-
-    def task_embedding(self, x: jnp.ndarray) -> jnp.ndarray:
-        """Returns the input with task embedding."""
-        embedding = self._task_embedding(jnp.array([self.task_id]))
-        return concatenate_embedding(x, embedding)
-
-    def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
-        return self._q(self.task_embedding(x))
 
 
 class ModelBasedMTEncoder(nnx.Module, TaskSelectionMixin):
