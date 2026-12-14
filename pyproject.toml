@@ -30,7 +30,7 @@ dependencies = [
     "gymnasium>=1.2.0",
     "jax>=0.7.1",
     "optax>=0.2.5",
-    "tfp-nightly[jax]>=0.26.0.dev20261214",
+    "tfp-nightly[jax]>=0.26.0.dev20250819",
     "chex>=0.1.90",
     "tqdm>=4.67",
     "flax>=0.12",
@@ -43,7 +43,8 @@ dynamic = ["version"]
 
 [project.optional-dependencies]
 logging = [
-    "aim",
+    # aim 3 needs aimrocks, which has no wheels for Python 3.13 and newer
+    "aim>=3; python_version < '3.13'",
     "mlflow",
 ]
 examples = [
@@ -55,15 +56,18 @@ all = ["rl_blox[examples,logging]"]
 
 [dependency-groups]
 lint = ["ruff"]
-dev = [
-    {include-group = "lint"},
-    "pytest>=6.0",
-    "pytest-cov",
-    "pre-commit",
+test = [
+    "pytest>=8",
     # The tests use MuJoCo environments, and the doctests import
     # rl_blox.logging.plot_stats
     "gymnasium[mujoco]",
-    "matplotlib",
+    "matplotlib>=3.8",
+]
+dev = [
+    {include-group = "lint"},
+    {include-group = "test"},
+    "pytest-cov",
+    "pre-commit",
 ]
 doc = [
     "sphinx",
@@ -116,6 +120,7 @@ include = [
     "examples/**/*.py",
     "tests/**/*.py",
     "benchmarks/**/*.py",
+    "doc/source/conf.py",
 ]
 
 [tool.ruff.lint]

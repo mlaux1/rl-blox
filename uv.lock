@@ -3796,7 +3796,7 @@ dependencies = [
 
 [package.optional-dependencies]
 all = [
-    { name = "aim" },
+    { name = "aim", marker = "python_full_version < '3.13'" },
     { name = "gymnasium", extra = ["classic-control", "mujoco", "toy-text"] },
     { name = "matplotlib" },
     { name = "metaworld", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
@@ -3810,7 +3810,7 @@ examples = [
     { name = "metaworld", version = "3.1.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
 logging = [
-    { name = "aim" },
+    { name = "aim", marker = "python_full_version < '3.13'" },
     { name = "mlflow" },
 ]
 
@@ -3832,10 +3832,15 @@ doc = [
 lint = [
     { name = "ruff" },
 ]
+test = [
+    { name = "gymnasium", extra = ["mujoco"] },
+    { name = "matplotlib" },
+    { name = "pytest" },
+]
 
 [package.metadata]
 requires-dist = [
-    { name = "aim", marker = "extra == 'logging'" },
+    { name = "aim", marker = "python_full_version < '3.13' and extra == 'logging'", specifier = ">=3" },
     { name = "chex", specifier = ">=0.1.90" },
     { name = "flax", specifier = ">=0.12" },
     { name = "gymnasium", specifier = ">=1.2.0" },
@@ -3849,7 +3854,7 @@ requires-dist = [
     { name = "orbax-checkpoint", specifier = ">=0.11.23" },
     { name = "rl-blox", extras = ["examples", "logging"], marker = "extra == 'all'" },
     { name = "scipy", specifier = ">=1.12" },
-    { name = "tfp-nightly", extras = ["jax"], specifier = ">=0.26.0.dev20261214" },
+    { name = "tfp-nightly", extras = ["jax"], specifier = ">=0.26.0.dev20250819" },
     { name = "tqdm", specifier = ">=4.67" },
 ]
 provides-extras = ["logging", "examples", "all"]
@@ -3857,9 +3862,9 @@ provides-extras = ["logging", "examples", "all"]
 [package.metadata.requires-dev]
 dev = [
     { name = "gymnasium", extras = ["mujoco"] },
-    { name = "matplotlib" },
+    { name = "matplotlib", specifier = ">=3.8" },
     { name = "pre-commit" },
-    { name = "pytest", specifier = ">=6.0" },
+    { name = "pytest", specifier = ">=8" },
     { name = "pytest-cov" },
     { name = "ruff" },
 ]
@@ -3869,6 +3874,11 @@ doc = [
     { name = "sphinx" },
 ]
 lint = [{ name = "ruff" }]
+test = [
+    { name = "gymnasium", extras = ["mujoco"] },
+    { name = "matplotlib", specifier = ">=3.8" },
+    { name = "pytest", specifier = ">=8" },
+]
 
 [[package]]
 name = "roman-numerals"

@@ -61,13 +61,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      # The dependencies of the tests from the dev group, but not the dev
-      # tools, whose lowest versions don't matter
+      # The test group, but not the other dev tools, whose lowest versions
+      # don't matter
       - name: Install the ${{ matrix.resolution }} versions
         run: |
           uv venv
-          uv pip install --resolution ${{ matrix.resolution }} . "gymnasium[mujoco]" "matplotlib>=3.8"
-          uv pip install pytest pytest-cov
+          uv pip install --resolution ${{ matrix.resolution }} . --group test
 
       - name: Test with pytest
         run: .venv/bin/pytest
