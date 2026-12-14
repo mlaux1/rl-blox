@@ -62,8 +62,9 @@ def limit_task_embedding_norm(
     Parameters
     ----------
     max_norm : float, optional
-        The maximum norm to enforce, usually the ``max_norm`` of the
-        :class:`TaskEmbedding`.
+        The maximum norm to enforce. Pass the ``max_norm`` of the
+        :class:`TaskEmbedding`. The limit applies to all task embeddings in
+        the parameters.
 
     Returns
     -------
@@ -95,6 +96,10 @@ def limit_task_embedding_norm(
 
 def _is_task_embedding(path) -> bool:
     keys = [getattr(key, "key", getattr(key, "name", None)) for key in path]
+    # Parameters from nnx.split or nnx.state, unlike the pure arrays from
+    # nnx.Optimizer, end in the value of the variable
+    if keys[-1:] == ["value"]:
+        keys = keys[:-1]
     return keys[-1:] == ["task_embeddings"]
 
 
@@ -105,20 +110,17 @@ def _task_ids(observation: jnp.ndarray, n_tasks: int) -> jnp.ndarray:
     jitted function, can't be checked.
     """
     task_id = observation[..., 0]
-    if not isinstance(task_id, jax.core.Tracer):
-        valid = (
-            (task_id == jnp.round(task_id))
-            & (task_id >= 0)
-            & (task_id < n_tasks)
+    rounded = jnp.round(task_id)
+    valid = (task_id == rounded) & (rounded >= 0) & (rounded < n_tasks)
+    if not isinstance(task_id, jax.core.Tracer) and not jnp.all(valid):
+        invalid = jnp.ravel(task_id)[~jnp.ravel(valid)][0]
+        raise ValueError(
+            "The first feature of each observation must be a task ID in "
+            f"[0, {n_tasks}), e.g., from task_id_observation, but got "
+            f"{invalid}."
         )
-        if not jnp.all(valid):
-            invalid = jnp.ravel(task_id)[~jnp.ravel(valid)][0]
-            raise ValueError(
-                "The first feature of each observation must be a task ID in "
-                f"[0, {n_tasks}), e.g., from task_id_observation, but got "
-                f"{invalid}."
-            )
-    return jnp.round(task_id).astype(jnp.int32)
+    # Invalid task IDs, e.g., in jit, get the out-of-range index n_tasks
+    return jnp.where(valid, rounded, n_tasks).astype(jnp.int32)
 
 
 class TaskEmbedding(nnx.Module):
@@ -134,8 +136,9 @@ class TaskEmbedding(nnx.Module):
 
     Following TD-MPC2 [1]_, the norm of the embeddings is limited to max_norm.
     To keep the learned embeddings within this limit, chain
-    :func:`limit_task_embedding_norm` after the optimizer. Embeddings above
-    the limit are also scaled down when they are looked up.
+    ``limit_task_embedding_norm(max_norm)`` after the optimizer, see
+    :func:`limit_task_embedding_norm`. Embeddings above the limit are also
+    scaled down when they are looked up.
 
     Parameters
     ----------
@@ -183,8 +186,8 @@ class TaskEmbedding(nnx.Module):
         """Returns the embedding of the task of each observation.
 
         Outside of jit, invalid task IDs raise a ValueError. Inside of jit,
-        they can't be checked: task IDs outside of [0, n_tasks) give NaN, and
-        fractional task IDs are rounded.
+        they can't be checked, so invalid task IDs give NaN embeddings, e.g.,
+        fractional task IDs or task IDs outside of [0, n_tasks).
 
         Parameters
         ----------
@@ -197,10 +200,8 @@ class TaskEmbedding(nnx.Module):
             Task embeddings with a norm of at most max_norm.
         """
         embeddings = self.task_embeddings[...]
-        n_tasks = embeddings.shape[0]
-        task_id = _task_ids(observation, n_tasks)
-        # Out-of-range indices give NaN, but negative indices would wrap
-        task_id = jnp.where(task_id < 0, n_tasks, task_id)
+        # jnp.take gives NaN for n_tasks, the index of invalid task IDs
+        task_id = _task_ids(observation, embeddings.shape[0])
         return clip_embedding_norm(
             jnp.take(embeddings, task_id, axis=0), self.max_norm
         )
@@ -238,7 +239,8 @@ def create_mlp_with_task_embedding(
     The MLP gets the observations with the task ID replaced by the embedding
     of the task, see :class:`TaskEmbedding`. For example, it can be the Q
     network of DQN or DDQN for multiple tasks. Chain
-    :func:`limit_task_embedding_norm` after its optimizer.
+    ``limit_task_embedding_norm(max_task_embedding_norm)`` after its
+    optimizer, see :func:`limit_task_embedding_norm`.
 
     Parameters
     ----------
@@ -509,6 +511,7 @@ def create_model_based_mt_encoder_and_policy(
     n_state_features: int,
     n_action_features: int,
     action_space: gym.spaces.Box,
+    max_task_embedding_norm: float = 1.0,
     policy_hidden_nodes: list[int] | tuple[int] = (512, 512),
     policy_activation: str = "relu",
     encoder_n_bins: int = 65,
@@ -534,6 +537,7 @@ def create_model_based_mt_encoder_and_policy(
         hidden_nodes=encoder_hidden_nodes,
         activation=encoder_activation,
         rngs=rngs,
+        max_task_embedding_norm=max_task_embedding_norm,
     )
     policy_net = LayerNormMLP(
         encoder_zs_dim + task_embedding_dim,
@@ -550,6 +554,7 @@ def create_mt_mrq_state(
     env: gym.Env[gym.spaces.Box, gym.spaces.Box],
     n_tasks: int,
     task_embedding_dim: int = 96,
+    max_task_embedding_norm: float = 1.0,
     policy_hidden_nodes: list[int] | tuple[int] = (512, 512),
     policy_activation: str = "relu",
     policy_learning_rate: float = 3e-4,
@@ -573,7 +578,8 @@ def create_mt_mrq_state(
 
     The observations of env must have the task ID as first feature, see
     :class:`ModelBasedMTEncoder`. The encoder optimizer limits the norm of
-    the task embeddings with :func:`limit_task_embedding_norm`.
+    the task embeddings to max_task_embedding_norm with
+    :func:`limit_task_embedding_norm`.
     """
     env.action_space.seed(seed)
 
@@ -584,6 +590,7 @@ def create_mt_mrq_state(
         n_state_features=env.observation_space.shape[0],
         n_action_features=env.action_space.shape[0],
         action_space=env.action_space,
+        max_task_embedding_norm=max_task_embedding_norm,
         policy_hidden_nodes=policy_hidden_nodes,
         policy_activation=policy_activation,
         encoder_n_bins=encoder_n_bins,

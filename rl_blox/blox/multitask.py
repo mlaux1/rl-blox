@@ -305,19 +305,22 @@ class DiscreteTaskSet:
         self.context = context
         self.set_context = set_context
 
-        context_high = np.max(contexts, axis=0).ravel()
-        context_low = np.min(contexts, axis=0).ravel()
-        self.contextual_obs_space = gym.spaces.Box(
-            low=np.concatenate(
-                (context_low, self.base_env.observation_space.low),
-                axis=0,
-            ),
-            high=np.concatenate(
-                (context_high, self.base_env.observation_space.high),
-                axis=0,
-            ),
-            dtype=self.base_env.observation_space.dtype,
-        )
+        # Only the parameters context needs this observation space
+        self.contextual_obs_space = None
+        if context == "parameters":
+            context_high = np.max(contexts, axis=0).ravel()
+            context_low = np.min(contexts, axis=0).ravel()
+            self.contextual_obs_space = gym.spaces.Box(
+                low=np.concatenate(
+                    (context_low, self.base_env.observation_space.low),
+                    axis=0,
+                ),
+                high=np.concatenate(
+                    (context_high, self.base_env.observation_space.high),
+                    axis=0,
+                ),
+                dtype=self.base_env.observation_space.dtype,
+            )
 
     def get_task(self, task_id: int) -> gym.Env:
         """Returns the task environment for the given task ID."""

@@ -374,3 +374,22 @@ def test_task_id_observation_in_vector_task_set():
 
     assert task_set.single_observation_space.shape == (4,)
     assert get_task_env(task_set, 1).reset(seed=0)[0][0] == 1.0
+
+
+def test_task_id_context_with_multidimensional_observations():
+    def set_gravity(env, context):
+        env.unwrapped.g = context[0]
+
+    env = gym.wrappers.ReshapeObservation(gym.make("Pendulum-v1"), (3, 1))
+    task_set = DiscreteTaskSet(
+        env,
+        set_gravity,
+        np.array([[5.0], [10.0]]),
+        context_aware=True,
+        context="task_id",
+    )
+
+    obs, _ = task_set.get_task(1).reset(seed=0)
+
+    assert obs.shape == (4,)
+    assert obs[0] == 1

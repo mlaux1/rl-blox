@@ -92,7 +92,7 @@ def test_task_embedding_clips_norm_at_lookup():
     assert all(np.all(np.isfinite(leaf)) for leaf in jax.tree.leaves(grads))
 
 
-@pytest.mark.parametrize("task_id", [0.5, -1.0, N_TASKS])
+@pytest.mark.parametrize("task_id", [0.5, -1.0, N_TASKS, float("nan")])
 def test_invalid_task_ids_raise(task_id):
     task_embedding = TaskEmbedding(N_TASKS, 4, nnx.Rngs(0))
     observations = make_observations([0, task_id])
@@ -101,7 +101,9 @@ def test_invalid_task_ids_raise(task_id):
         task_embedding(observations)
 
 
-@pytest.mark.parametrize("task_id", [-1.0, N_TASKS])
+@pytest.mark.parametrize(
+    "task_id", [-1.0, N_TASKS, 0.5, -0.4, 1.5, float("nan")]
+)
 def test_invalid_task_ids_give_nan_in_jit(task_id):
     task_embedding = TaskEmbedding(N_TASKS, 4, nnx.Rngs(0))
     observations = make_observations([0, task_id])
@@ -174,6 +176,18 @@ def test_limit_task_embedding_norm():
         strict=True,
     ):
         assert_array_equal(a, b)
+
+
+def test_limit_task_embedding_norm_with_split_parameters():
+    # Parameters from nnx.split instead of nnx.Optimizer
+    graphdef, params = nnx.split(make_q_net(), nnx.Param)
+    tx = optax.chain(optax.sgd(100.0), limit_task_embedding_norm())
+    grads = jax.tree.map(lambda param: -jnp.ones_like(param), params)
+
+    updates, _ = tx.update(grads, tx.init(params), params)
+    q_net = nnx.merge(graphdef, optax.apply_updates(params, updates))
+
+    assert_allclose(embedding_norms(q_net.layers[0]), 1.0, atol=1e-6)
 
 
 def test_limit_task_embedding_norm_requires_parameters():
@@ -424,3 +438,30 @@ def test_mrq_with_task_embedding_under_uts():
     embeddings = encoder.task_embedding.task_embeddings[...]
     assert np.all(np.any(embeddings != initial_embedding, 1))
     assert np.all(embedding_norms(encoder.task_embedding) <= 1.0 + 1e-6)
+
+
+def test_mt_mrq_state_uses_max_task_embedding_norm():
+    env = make_mt_mrq_task_set().get_task(0)
+    state = create_mt_mrq_state(
+        env,
+        n_tasks=N_TASKS,
+        task_embedding_dim=4,
+        max_task_embedding_norm=2.0,
+        policy_hidden_nodes=[8],
+        q_hidden_nodes=[8],
+        encoder_n_bins=5,
+        encoder_zs_dim=8,
+        encoder_za_dim=8,
+        encoder_zsa_dim=8,
+        encoder_hidden_nodes=[8],
+    )
+    encoder = state.policy_with_encoder.encoder
+    assert encoder.task_embedding.max_norm == 2.0
+    encoder.task_embedding.task_embeddings[...] = jnp.full((N_TASKS, 4), 2.5)
+
+    def loss(encoder):
+        return 0.0 * jnp.sum(encoder.task_embedding.task_embeddings[...])
+
+    state.encoder_optimizer.update(encoder, nnx.grad(loss)(encoder))
+
+    assert_allclose(embedding_norms(encoder.task_embedding), 2.0, atol=1e-5)
