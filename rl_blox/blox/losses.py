@@ -625,6 +625,83 @@ def mse_discrete_action_value_loss(
     q_mean : float
         Mean of the predicted action values.
     """
+    q_predicted = _selected_action_values(
+        observation, action, q_target_values, q
+    )
+    return (
+        optax.squared_error(
+            predictions=q_predicted, targets=q_target_values
+        ).mean(),
+        q_predicted.mean(),
+    )
+
+
+def huber_discrete_action_value_loss(
+    observation: jnp.ndarray,
+    action: jnp.ndarray,
+    q_target_values: jnp.ndarray,
+    q: nnx.Module,
+    delta: float = 1.0,
+) -> tuple[float, float]:
+    r"""Huber loss for discrete action-value function.
+
+    For a given action-value function :math:`q(o, a)` and target values
+    :math:`y_i`, the loss is defined as
+
+    .. math::
+
+        \mathcal{L}(q)
+        = \frac{1}{N} \sum_{i=1}^{N} H_\delta(q(o_i, a_i) - y_i),
+        \quad
+        H_\delta(x) =
+        \begin{cases}
+        \frac{1}{2} x^2 & \text{if } |x| \leq \delta,\\
+        \delta \left(|x| - \frac{1}{2} \delta\right) & \text{otherwise}.
+        \end{cases}
+
+    Its gradient with respect to :math:`q(o_i, a_i)` is the error
+    :math:`q(o_i, a_i) - y_i` clipped to :math:`[-\delta, \delta]`, divided
+    by :math:`N`.
+
+    Parameters
+    ----------
+    observation : array, shape (n_samples, n_observation_features)
+        Batch of observations.
+
+    action : array, shape (n_samples,)
+        Batch of selected actions.
+
+    q_target_values : array, shape (n_samples,)
+        Target action values :math:`y_i` that should be approximated.
+
+    q : nnx.Module
+        Q network that maps observation to the action-values of each action of
+        the discrete action space.
+
+    delta : float, optional
+        Threshold :math:`\delta` between the quadratic and the linear part.
+
+    Returns
+    -------
+    loss : float
+        Huber loss between predicted and actual action values.
+
+    q_mean : float
+        Mean of the predicted action values.
+    """
+    q_predicted = _selected_action_values(
+        observation, action, q_target_values, q
+    )
+    return (
+        optax.huber_loss(
+            predictions=q_predicted, targets=q_target_values, delta=delta
+        ).mean(),
+        q_predicted.mean(),
+    )
+
+
+def _selected_action_values(observation, action, q_target_values, q):
+    """Predicted values of the selected actions, checked against targets."""
     chex.assert_equal_shape_prefix((observation, action), prefix_len=1)
     chex.assert_equal_shape_prefix((observation, q_target_values), prefix_len=1)
 
@@ -632,13 +709,7 @@ def mse_discrete_action_value_loss(
         jnp.arange(len(observation), dtype=int), action.astype(int)
     ]
     chex.assert_equal_shape((q_predicted, q_target_values))
-
-    return (
-        optax.squared_error(
-            predictions=q_predicted, targets=q_target_values
-        ).mean(),
-        q_predicted.mean(),
-    )
+    return q_predicted
 
 
 def dqn_loss(
@@ -714,6 +785,7 @@ def nature_dqn_loss(
         jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray
     ],
     gamma: float = 0.99,
+    huber_delta: float = 1.0,
 ) -> tuple[float, float]:
     r"""Deep Q-network (DQN) loss with target network.
 
@@ -731,11 +803,16 @@ def nature_dqn_loss(
     the observation after the transition, and :math:`Q'` is the target network
     (``q_target``).
 
-    Based on these target values, the loss is defined as
+    Based on these target values, the loss is the Huber loss
 
     .. math::
 
-        \mathcal{L}(Q) = \frac{1}{N} \sum_{i=1}^{N} (y_i - Q(o_i, a_i))^2.
+        \mathcal{L}(Q) = \frac{1}{N} \sum_{i=1}^{N} H_\delta(Q(o_i, a_i) - y_i)
+
+    with threshold :math:`\delta` (``huber_delta``), see
+    :func:`huber_discrete_action_value_loss`. With :math:`\delta = 1`, the
+    gradient is the TD error clipped to :math:`[-1, 1]`, which is the error
+    clipping of the paper [1]_.
 
     Parameters
     ----------
@@ -751,6 +828,8 @@ def nature_dqn_loss(
         observations :math:`o_{i+1}`, termination flags :math:`t_i`.
     gamma : float, default=0.99
         Discount factor :math:`\gamma`.
+    huber_delta : float, default=1.0
+        Threshold :math:`\delta` of the Huber loss.
 
     Returns
     -------
@@ -773,7 +852,9 @@ def nature_dqn_loss(
 
     target = jnp.array(reward) + (1 - terminated) * gamma * max_next_q
 
-    return mse_discrete_action_value_loss(obs, action, target, q)
+    return huber_discrete_action_value_loss(
+        obs, action, target, q, delta=huber_delta
+    )
 
 
 @nnx.jit
@@ -784,6 +865,7 @@ def ddqn_loss(
         jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray
     ],
     gamma: float = 0.99,
+    huber_delta: float = 1.0,
 ) -> tuple[float, float]:
     r"""Deep double Q-network (DDQN) loss.
 
@@ -801,11 +883,16 @@ def ddqn_loss(
     the observation after the transition, and :math:`Q'` is the target network
     (``q_target``).
 
-    Based on these target values, the loss is defined as
+    Based on these target values, the loss is the Huber loss
 
     .. math::
 
-        \mathcal{L}(Q) = \frac{1}{N} \sum_{i=1}^{N} (y_i - Q(o_i, a_i))^2.
+        \mathcal{L}(Q) = \frac{1}{N} \sum_{i=1}^{N} H_\delta(Q(o_i, a_i) - y_i)
+
+    with threshold :math:`\delta` (``huber_delta``), see
+    :func:`huber_discrete_action_value_loss`. With :math:`\delta = 1`, the
+    gradient is the TD error clipped to :math:`[-1, 1]`, which is the error
+    clipping of DQN that Double DQN keeps [1]_.
 
     Parameters
     ----------
@@ -821,6 +908,8 @@ def ddqn_loss(
         observations :math:`o_{i+1}`, termination flags :math:`t_i`.
     gamma : float, default=0.99
         Discount factor :math:`\gamma`.
+    huber_delta : float, default=1.0
+        Threshold :math:`\delta` of the Huber loss.
 
     Returns
     -------
@@ -845,7 +934,9 @@ def ddqn_loss(
 
     target = jnp.array(reward) + (1 - terminated) * gamma * next_vals
 
-    return mse_discrete_action_value_loss(obs, action, target, q)
+    return huber_discrete_action_value_loss(
+        obs, action, target, q, delta=huber_delta
+    )
 
 
 def ddqn_per_loss(

@@ -62,6 +62,7 @@ if backbone == "DDQN":
         q_net=q_net,
         optimizer=optimizer,
         q_target_net=q_target_net,
+        huber_delta=10.0,
     )
 elif backbone == "NDQN":
     train_st = partial(
@@ -69,6 +70,7 @@ elif backbone == "NDQN":
         q_net=q_net,
         optimizer=optimizer,
         q_target_net=q_target_net,
+        huber_delta=10.0,
     )
 else:
     raise NotImplementedError(f"Unknown backbone '{backbone}'")
