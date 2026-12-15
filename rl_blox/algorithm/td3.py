@@ -234,6 +234,8 @@ def train_td3(
        ``target_policy_noise`` and ``noise_clip``) to the target actions of
        the critic update.
 
+    As in the paper, the policy maximizes the first Q network ``q.q1``.
+
     Parameters
     ----------
     env : gymnasium.Env
@@ -446,7 +448,7 @@ def train_td3(
     )
     train_step = nnx.cached_partial(_td3_train_step, q_optimizer, q, q_target)
     update_actor = nnx.cached_partial(
-        ddpg_update_actor, policy, policy_optimizer, q
+        ddpg_update_actor, policy, policy_optimizer, q.q1
     )
     update_policy_target = nnx.cached_partial(
         soft_target_net_update, policy, policy_target
