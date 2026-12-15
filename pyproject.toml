@@ -42,11 +42,7 @@ readme = { file = "README.md", content-type = "text/markdown" }
 dynamic = ["version"]
 
 [project.optional-dependencies]
-logging = [
-    # aim 3 needs aimrocks, which has no wheels for Python 3.13 and newer
-    "aim>=3; python_version < '3.13'",
-    "mlflow",
-]
+logging = ["mlflow"]
 examples = [
     "gymnasium[classic-control,toy-text,mujoco]",
     "matplotlib",

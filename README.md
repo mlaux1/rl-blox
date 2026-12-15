@@ -71,7 +71,11 @@ pip install -e .
 
 To be able to run the provided examples use `pip install 'rl-blox[examples]'`.
 
-To enable logging with [aim](https://github.com/aimhubio/aim), please use `pip install 'rl_blox[logging]'`
+To enable logging with [MLflow](https://mlflow.org), use `pip install 'rl-blox[logging]'`.
+The `AIMLogger` needs [aim](https://github.com/aimhubio/aim), which is not
+included in the optional dependencies: it can only be installed with Python
+3.12, and its UI has unfixed security advisories. Install it with
+`pip install aim`.
 
 You can install all optional dependencies using `pip install 'rl_blox[all]'`.
 
