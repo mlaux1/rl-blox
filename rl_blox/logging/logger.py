@@ -764,7 +764,8 @@ class AIMLogger(LoggerBase):
     ):
         if aim is None:
             raise ImportError(
-                "Aim is required to use this logger, but is not installed."
+                "aim is required for AIMLogger. Install it with: "
+                "pip install aim"
             )
         assert step_counter in ["episode", "step", "time"]
         self.counter_idx = ["episode", "step", "time"].index(step_counter)
