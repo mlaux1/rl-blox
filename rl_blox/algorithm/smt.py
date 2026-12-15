@@ -14,7 +14,6 @@ from ..blox.multitask import (
     DiscreteTaskSet,
     EvalEpisode,
     SchedulerResult,
-    TaskSelectionMixin,
     evaluate_tasks,
     get_n_tasks,
     get_task_env,
@@ -51,7 +50,6 @@ def train_smt(
     episodes_per_task: int = 1,
     warmup_episodes: int = 0,
     replay_buffer: MultiTaskReplayBuffer | None = None,
-    task_selectables: list[TaskSelectionMixin] | None = None,
     seed: int = 0,
     logger: LoggerBase | None = None,
     progress_bar: bool = True,
@@ -163,9 +161,6 @@ def train_smt(
         Replay buffer of all tasks. If given, ``train_st`` gets the view of
         the selected task. Otherwise, the replay buffer bound to ``train_st``
         is used.
-
-    task_selectables : list, optional
-        Objects that are informed about the selected or evaluated task.
 
     seed : int, optional
         Random seed of the task selection, the backbone, the evaluation
@@ -317,7 +312,6 @@ def train_smt(
             budget,
             global_step,
             seed,
-            task_selectables,
             logger,
             replay_buffer,
         )
@@ -402,7 +396,7 @@ def train_smt(
                 )
                 warned_deterministic = True
             episodes, steps, key = evaluate_tasks(
-                policy, eval_set, n_eval_episodes, key, task_selectables
+                policy, eval_set, n_eval_episodes, key
             )
             global_step += steps
             eval_steps += steps

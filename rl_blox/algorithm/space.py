@@ -8,11 +8,9 @@ from tqdm.rich import tqdm
 from ..blox.multitask import (
     DiscreteTaskSet,
     SchedulerResult,
-    TaskSelectionMixin,
     get_n_tasks,
     get_task_env,
     n_warmup_selections,
-    select_task,
     train_task,
     warn_if_state_not_bound,
 )
@@ -92,7 +90,6 @@ def train_space(
     episodes_per_task: int = 1,
     warmup_episodes: int = 0,
     replay_buffer: MultiTaskReplayBuffer | None = None,
-    task_selectables: list[TaskSelectionMixin] | None = None,
     seed: int = 0,
     logger: LoggerBase | None = None,
     progress_bar: bool = True,
@@ -121,7 +118,11 @@ def train_space(
         ``partial(mrq_value, q, policy_with_encoder, replay_buffer)`` with
         :func:`~rl_blox.algorithm.mrq.mrq_value` and the same replay buffer
         as MR.Q, i.e., the ``replay_buffer`` of this function if it is
-        given. It must use the networks that ``train_st`` updates.
+        given. It must use the networks that ``train_st`` updates. It gets
+        the start observation of each task, so a backbone that depends on
+        the task needs it in the observations, e.g., from a
+        :class:`~rl_blox.blox.multitask.DiscreteTaskSet` with
+        ``context="task_id"``.
 
     total_timesteps : int
         Total number of environment steps.
@@ -148,10 +149,6 @@ def train_space(
         Replay buffer of all tasks. If given, ``train_st`` gets the view of
         the selected task. Otherwise, the replay buffer bound to ``train_st``
         is used.
-
-    task_selectables : list, optional
-        Objects that are informed about the selected task, also while its
-        start-state value is computed.
 
     seed : int, optional
         Random seed of the first task, the backbone, and the start states.
@@ -253,17 +250,13 @@ def train_space(
     progress = tqdm(total=total_timesteps, disable=not progress_bar)
     while global_step < total_timesteps:
         if not pending and values is None:  # after the warm-up
-            values = _start_values(
-                value_function, start_observations, task_selectables
-            )
+            values = _start_values(value_function, start_observations)
             mean_value = 0.0
             instance_set = [int(rng.integers(n_tasks))]
             pending = list(instance_set)
         elif not pending:  # after an iteration
             last_values, last_mean_value = values, mean_value
-            values = _start_values(
-                value_function, start_observations, task_selectables
-            )
+            values = _start_values(value_function, start_observations)
             mean_value = float(np.mean(np.abs(values[instance_set])))
             size = len(instance_set)
             if space_grow(mean_value, last_mean_value, eta):
@@ -295,7 +288,6 @@ def train_space(
             total_timesteps,
             global_step,
             seed,
-            task_selectables,
             logger,
             replay_buffer,
         )
@@ -307,10 +299,9 @@ def train_space(
     return SchedulerResult(result, training_steps, 0)
 
 
-def _start_values(value_function, start_observations, task_selectables):
+def _start_values(value_function, start_observations):
     values = np.empty(len(start_observations))
     for task_id, observation in enumerate(start_observations):
-        select_task(task_selectables, task_id)
         values[task_id] = float(
             value_function(jnp.asarray(observation)[jnp.newaxis])[0]
         )

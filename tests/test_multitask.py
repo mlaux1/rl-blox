@@ -19,7 +19,6 @@ from rl_blox.blox.multitask import (
     DiscreteTaskSet,
     EvalEpisode,
     RoundRobinSelector,
-    TaskSelectionMixin,
     evaluate_tasks,
     get_task_env,
     max_evaluation_steps,
@@ -27,7 +26,6 @@ from rl_blox.blox.multitask import (
     n_warmup_selections,
     next_evaluation_step,
     prepare_evaluation,
-    select_task,
     task_id_observation,
     train_task,
     warn_if_state_not_bound,
@@ -90,9 +88,8 @@ def test_train_task_stops_when_budget_runs_out():
     assert returns.shape == (1,)
 
 
-def test_train_task_informs_task_selectables_and_logger():
+def test_train_task_logs_task_id():
     env = gym.make("Pendulum-v1")
-    selectable = TaskSelectionMixin()
     logger = MemoryLogger()
 
     train_task(
@@ -103,11 +100,9 @@ def test_train_task_informs_task_selectables_and_logger():
         total_timesteps=10_000,
         global_step=0,
         seed=0,
-        task_selectables=[selectable],
         logger=logger,
     )
 
-    assert selectable.task_id == 3
     assert logger.stats["task_id"] == [3]
 
 
@@ -189,10 +184,8 @@ def make_eval_set(n_tasks=2, episode_length=5):
 
 
 def test_evaluate_tasks_with_deterministic_policy():
-    selectable = TaskSelectionMixin()
-
     episodes, n_steps, key = evaluate_tasks(
-        ConstantPolicy(), make_eval_set(), 3, task_selectables=[selectable]
+        ConstantPolicy(), make_eval_set(), 3
     )
 
     assert n_steps == 2 * 3 * 5
@@ -203,7 +196,6 @@ def test_evaluate_tasks_with_deterministic_policy():
     assert episode.rewards.shape == (5,)
     assert len(episode.infos) == 5
     assert episode.log_probs is None
-    assert selectable.task_id == 1
 
 
 def test_evaluate_tasks_samples_stochastic_policy():
@@ -222,15 +214,6 @@ def test_evaluate_tasks_samples_stochastic_policy():
 def test_max_evaluation_steps():
     assert max_evaluation_steps(make_eval_set(), 3, None) == 2 * 3 * 5
     assert max_evaluation_steps(make_eval_set(), 3, 7) == 2 * 3 * 7
-
-
-def test_select_task_informs_all_task_selectables():
-    selectables = [TaskSelectionMixin(), TaskSelectionMixin()]
-
-    select_task(selectables, 2)
-    select_task(None, 3)
-
-    assert [ts.task_id for ts in selectables] == [2, 2]
 
 
 def test_prepare_evaluation_seeds_tasks_and_returns_bound():

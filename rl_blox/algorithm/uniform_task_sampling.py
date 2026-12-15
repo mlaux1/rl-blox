@@ -7,7 +7,6 @@ from tqdm.rich import tqdm
 from ..blox.multitask import (
     DiscreteTaskSet,
     SchedulerResult,
-    TaskSelectionMixin,
     get_n_tasks,
     get_task_env,
     n_warmup_selections,
@@ -26,7 +25,6 @@ def train_uts(
     episodes_per_task: int = 1,
     warmup_episodes: int = 0,
     replay_buffer: MultiTaskReplayBuffer | None = None,
-    task_selectables: list[TaskSelectionMixin] | None = None,
     seed: int = 0,
     logger: LoggerBase | None = None,
     progress_bar: bool = True,
@@ -59,9 +57,6 @@ def train_uts(
         Replay buffer of all tasks. If given, ``train_st`` gets the view of
         the selected task. Otherwise, the replay buffer bound to ``train_st``
         is used.
-
-    task_selectables : list, optional
-        Objects that are informed about the selected task.
 
     seed : int, optional
         Random seed.
@@ -124,7 +119,6 @@ def train_uts(
             total_timesteps,
             global_step,
             seed,
-            task_selectables,
             logger,
             replay_buffer,
         )
