@@ -27,6 +27,7 @@ def train_ddqn(
     total_timesteps: int = 10_000,
     total_episodes: int | None = None,
     gamma: float = 0.99,
+    huber_delta: float = 1.0,
     update_frequency: int = 4,
     target_update_frequency: int = 1000,
     learning_starts: int = 0,
@@ -81,6 +82,10 @@ def train_ddqn(
         set it to a positive integer to overwrite the step criterion.
     gamma : float
         The discount factor.
+    huber_delta : float, optional
+        Threshold of the Huber loss. With the default of 1, the gradient is
+        the TD error clipped to [-1, 1], as in DQN, whose training Double DQN
+        keeps.
     q_target_net : MLP, optional
         The target Q-network. Only needed when continuing prior training.
     seed : int
@@ -168,7 +173,9 @@ def train_ddqn(
         if step >= learning_starts and len(replay_buffer) >= batch_size:
             if step % update_frequency == 0:
                 transition_batch = replay_buffer.sample_batch(batch_size, rng)
-                q_loss, q_mean = train_step(transition_batch, gamma)
+                q_loss, q_mean = train_step(
+                    transition_batch, gamma, huber_delta
+                )
                 if logger is not None:
                     logger.record_stat(
                         "q loss", q_loss, step=step + 1, episode=episode

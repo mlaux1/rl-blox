@@ -865,6 +865,7 @@ def ddqn_loss(
         jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray
     ],
     gamma: float = 0.99,
+    huber_delta: float = 1.0,
 ) -> tuple[float, float]:
     r"""Deep double Q-network (DDQN) loss.
 
@@ -882,11 +883,16 @@ def ddqn_loss(
     the observation after the transition, and :math:`Q'` is the target network
     (``q_target``).
 
-    Based on these target values, the loss is defined as
+    Based on these target values, the loss is the Huber loss
 
     .. math::
 
-        \mathcal{L}(Q) = \frac{1}{N} \sum_{i=1}^{N} (y_i - Q(o_i, a_i))^2.
+        \mathcal{L}(Q) = \frac{1}{N} \sum_{i=1}^{N} H_\delta(Q(o_i, a_i) - y_i)
+
+    with threshold :math:`\delta` (``huber_delta``), see
+    :func:`huber_discrete_action_value_loss`. With :math:`\delta = 1`, the
+    gradient is the TD error clipped to :math:`[-1, 1]`, which is the error
+    clipping of DQN that Double DQN keeps [1]_.
 
     Parameters
     ----------
@@ -902,6 +908,8 @@ def ddqn_loss(
         observations :math:`o_{i+1}`, termination flags :math:`t_i`.
     gamma : float, default=0.99
         Discount factor :math:`\gamma`.
+    huber_delta : float, default=1.0
+        Threshold :math:`\delta` of the Huber loss.
 
     Returns
     -------
@@ -926,7 +934,9 @@ def ddqn_loss(
 
     target = jnp.array(reward) + (1 - terminated) * gamma * next_vals
 
-    return mse_discrete_action_value_loss(obs, action, target, q)
+    return huber_discrete_action_value_loss(
+        obs, action, target, q, delta=huber_delta
+    )
 
 
 def ddqn_per_loss(

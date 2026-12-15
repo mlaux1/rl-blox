@@ -67,6 +67,7 @@ train_st = partial(
     optimizer=nnx.Optimizer(q_net, optax.adam(0.003), wrt=nnx.Param),
     q_target_net=nnx.clone(q_net),
     gamma=gamma,
+    huber_delta=10.0,
 )
 
 result = train_drats(

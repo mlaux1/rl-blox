@@ -1,9 +1,11 @@
 import jax
 import jax.numpy as jnp
+import pytest
 from flax import nnx
 from numpy.testing import assert_almost_equal
 
 from rl_blox.blox.losses import (
+    ddqn_loss,
     huber_discrete_action_value_loss,
     masked_mse_loss,
     nature_dqn_loss,
@@ -66,22 +68,24 @@ def test_huber_discrete_action_value_loss_delta():
     assert_almost_equal(value, (0.5 * 0.5**2 + 2.0 * (3.0 - 1.0) + 2.0) / 3)
 
 
-def test_nature_dqn_loss_clips_the_td_error_in_the_gradient():
+@pytest.mark.parametrize("loss", [nature_dqn_loss, ddqn_loss])
+def test_dqn_loss_with_target_net_clips_the_td_error_in_the_gradient(loss):
     q = TableQ(Q_VALUES)
     q_target = TableQ(jnp.zeros((3, 2)))
     # the targets are the rewards because the target network predicts 0
     batch = (OBSERVATIONS, ACTIONS, jnp.zeros(3), OBSERVATIONS, jnp.zeros(3))
 
-    (value, _), grads = nnx.value_and_grad(nature_dqn_loss, has_aux=True)(
+    (value, _), grads = nnx.value_and_grad(loss, has_aux=True)(
         q, q_target, batch
     )
     assert_almost_equal(value, HUBER_LOSS)
     assert_almost_equal(jax.tree.leaves(grads)[0], CLIPPED_ERROR_GRADIENT)
 
 
-def test_nature_dqn_loss_huber_delta():
+@pytest.mark.parametrize("loss", [nature_dqn_loss, ddqn_loss])
+def test_dqn_loss_with_target_net_huber_delta(loss):
     q = TableQ(Q_VALUES)
     q_target = TableQ(jnp.zeros((3, 2)))
     batch = (OBSERVATIONS, ACTIONS, jnp.zeros(3), OBSERVATIONS, jnp.zeros(3))
-    value, _ = nature_dqn_loss(q, q_target, batch, huber_delta=2.0)
+    value, _ = loss(q, q_target, batch, huber_delta=2.0)
     assert_almost_equal(value, (0.5 * 0.5**2 + 2.0 * (3.0 - 1.0) + 2.0) / 3)
