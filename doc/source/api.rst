@@ -131,6 +131,7 @@ Functional Blox
    losses.td3_lap_loss
    losses.sac_loss
    losses.mse_discrete_action_value_loss
+   losses.huber_discrete_action_value_loss
    losses.dqn_loss
    losses.nature_dqn_loss
    losses.ddqn_loss

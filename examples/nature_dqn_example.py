@@ -23,6 +23,7 @@ hparams_algorithm = dict(
     buffer_size=50_000,
     total_timesteps=100_000,
     learning_rate=0.003,
+    huber_delta=10.0,
     seed=seed,
 )
 
