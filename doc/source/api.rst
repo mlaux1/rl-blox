@@ -150,7 +150,6 @@ Functional Blox
    multitask.train_task
    multitask.n_warmup_selections
    multitask.warn_if_state_not_bound
-   multitask.select_task
    multitask.task_id_observation
    multitask.evaluate_tasks
    multitask.max_evaluation_steps

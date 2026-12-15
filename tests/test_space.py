@@ -40,11 +40,13 @@ class TenStepEnv(gym.Env):
 
 
 def make_task_set(n_tasks=3):
+    # The task ID in the observations tells ScriptedValues the task
     return DiscreteTaskSet(
         TenStepEnv(),
         lambda env, context: None,
         np.zeros((n_tasks, 1)),
-        context_aware=False,
+        context_aware=True,
+        context="task_id",
     )
 
 
@@ -69,22 +71,20 @@ class ScriptedValues:
 
     ``script(sweep, task_id)`` is the value of a task in the ``sweep``-th
     computation of all start-state values (0: before the first iteration).
-    It knows the task because SPaCE informs its task selectables.
+    It reads the task from the task ID, the first feature of the
+    observations.
     """
 
     def __init__(self, script, n_tasks):
         self.script = script
         self.n_tasks = n_tasks
-        self.task_id = 0
         self.n_calls = 0
-
-    def select_task(self, task_id):
-        self.task_id = task_id
 
     def __call__(self, observation):
         sweep = self.n_calls // self.n_tasks
         self.n_calls += 1
-        return jnp.full(len(observation), self.script(sweep, self.task_id))
+        task_ids = np.asarray(observation)[:, 0].astype(int)
+        return jnp.array([self.script(sweep, task_id) for task_id in task_ids])
 
 
 def run_space(script, n_tasks=3, **kwargs):
@@ -94,7 +94,6 @@ def run_space(script, n_tasks=3, **kwargs):
         make_task_set(n_tasks),
         random_actions_st,
         values,
-        task_selectables=[values],
         logger=logger,
         progress_bar=False,
         **kwargs,
@@ -215,7 +214,6 @@ def test_train_space_passes_views_of_multitask_replay_buffer():
         values,
         total_timesteps=4 * EPISODE_LENGTH,
         replay_buffer=MultiTaskReplayBuffer(ReplayBuffer(buffer_size=100), 2),
-        task_selectables=[values],
         progress_bar=False,
     )
 

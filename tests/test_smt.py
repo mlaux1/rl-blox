@@ -211,16 +211,6 @@ class ImprovingRewardEnv(ConstantRewardEnv):
         return super().reset(seed=seed, options=options)
 
 
-class TaskRecorder:
-    """Records the task that SMT selects for each scheduling interval."""
-
-    def __init__(self):
-        self.selected_tasks = []
-
-    def select_task(self, task_id):
-        self.selected_tasks.append(task_id)
-
-
 def test_smt_stage2_trains_unsolvable_tasks_until_budget_is_used_up():
     def set_episodes_to_solve(env, context):
         env.episodes_to_solve = int(context[0])
@@ -234,7 +224,7 @@ def test_smt_stage2_trains_unsolvable_tasks_until_budget_is_used_up():
         np.array([[30.0], [0.0]]),
         context_aware=False,
     )
-    recorder = TaskRecorder()
+    logger = MemoryLogger()
 
     training_steps = train_smt(
         task_set,
@@ -247,14 +237,15 @@ def test_smt_stage2_trains_unsolvable_tasks_until_budget_is_used_up():
         kappa=0.1,
         K=1,
         n_average=3,
-        task_selectables=[recorder],
+        logger=logger,
         progress_bar=False,
     ).training_steps
 
     # Stage 1 ends after 3 episodes. Task 0 then trains alone for the
     # remaining 97 episodes, although it is solved after 32 episodes.
     assert training_steps.tolist() == [990, 10]
-    stage2_tasks = recorder.selected_tasks[3:]
+    # train_task logs the task of each scheduling interval
+    stage2_tasks = logger.stats["task_id"][3:]
     assert stage2_tasks == [0] * 97
 
 
@@ -580,7 +571,7 @@ def test_smt_warmup_trains_tasks_round_robin():
     # Task 0 is solved in its warm-up episode, so it starts in the solved
     # pool and is not trained again. The other tasks are never solved or
     # unsolvable, so the second stage trains them.
-    recorder = TaskRecorder()
+    logger = MemoryLogger()
 
     training_steps = train_smt(
         constant_reward_task_set([1.0, 0.0, 0.0]),
@@ -592,11 +583,11 @@ def test_smt_warmup_trains_tasks_round_robin():
         unsolvable_threshold=-np.inf,
         K=1,
         warmup_episodes=1,
-        task_selectables=[recorder],
+        logger=logger,
         progress_bar=False,
     ).training_steps
 
-    assert recorder.selected_tasks[:3] == [0, 1, 2]
+    assert logger.stats["task_id"][:3] == [0, 1, 2]
     assert training_steps[0] == 10
     assert training_steps.sum() == 200
 

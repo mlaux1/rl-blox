@@ -22,24 +22,6 @@ if TYPE_CHECKING:
     from .replay_buffer import MultiTaskReplayBuffer
 
 
-class TaskSelectionMixin:
-    task_id: int
-    """Current task ID."""
-
-    def __init__(self):
-        self.task_id = 0
-
-    def select_task(self, task_id: int) -> None:
-        """Selects the task.
-
-        Parameters
-        ----------
-        task_id : int
-            ID of the task to select, usually an index.
-        """
-        self.task_id = task_id
-
-
 BACKBONE_STATE = (
     "replay_buffer",
     "q_target",
@@ -51,24 +33,6 @@ BACKBONE_STATE = (
     "entropy_control",
 )
 """Arguments of backbone algorithms that are created anew if not passed."""
-
-
-def select_task(
-    task_selectables: list[TaskSelectionMixin] | None, task_id: int
-) -> None:
-    """Inform task selectables about the current task.
-
-    Parameters
-    ----------
-    task_selectables : list or None
-        Objects that are informed about the task.
-
-    task_id : int
-        Index of the task.
-    """
-    if task_selectables is not None:
-        for ts in task_selectables:
-            ts.select_task(task_id)
 
 
 def warn_if_state_not_bound(
@@ -465,7 +429,6 @@ def train_task(
     total_timesteps: int,
     global_step: int,
     seed: int,
-    task_selectables: list[TaskSelectionMixin] | None = None,
     logger: LoggerBase | None = None,
     replay_buffer: "MultiTaskReplayBuffer | None" = None,
 ) -> tuple:
@@ -499,9 +462,6 @@ def train_task(
         Random seed of the scheduler. ``train_st`` is called with
         ``seed + global_step``.
 
-    task_selectables : list, optional
-        Objects that are informed about the task before training.
-
     logger : LoggerBase, optional
         Experiment logger.
 
@@ -530,7 +490,6 @@ def train_task(
     """
     if logger is not None:
         logger.record_stat("task_id", task_id, step=global_step)
-    select_task(task_selectables, task_id)
 
     # Count steps independently of the global_step returned by train_st
     env = gym.wrappers.RecordEpisodeStatistics(
@@ -739,7 +698,6 @@ def evaluate_tasks(
     eval_set: DiscreteTaskSet | SyncVectorEnv,
     n_eval_episodes: int,
     key: jax.Array | None = None,
-    task_selectables: list[TaskSelectionMixin] | None = None,
 ) -> tuple[list[list[EvalEpisode]], int, jax.Array | None]:
     """Run evaluation episodes on all tasks.
 
@@ -759,9 +717,6 @@ def evaluate_tasks(
         (see :func:`is_stochastic`), actions are sampled. Otherwise, the
         deterministic action is taken, see :func:`act`.
 
-    task_selectables : list, optional
-        Objects that are informed about the evaluated task.
-
     Returns
     -------
     episodes : list of list of EvalEpisode
@@ -778,7 +733,6 @@ def evaluate_tasks(
     episodes = []
     n_steps = 0
     for task_id in range(get_n_tasks(eval_set)):
-        select_task(task_selectables, task_id)
         env = get_task_env(eval_set, task_id)
 
         task_episodes = []
