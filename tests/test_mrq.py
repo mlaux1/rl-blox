@@ -1,7 +1,12 @@
 import numpy as np
 from numpy.testing import assert_allclose
 
-from rl_blox.algorithm.mrq import create_mrq_state, mrq_value, train_mrq
+from rl_blox.algorithm.mrq import (
+    create_mrq_state,
+    mrq_policy_loss,
+    mrq_value,
+    train_mrq,
+)
 from rl_blox.blox.embedding.model_based_encoder import (
     policy_with_encoder_value,
 )
@@ -59,3 +64,28 @@ def test_mrq_value_has_units_of_rewards(pendulum_env):
         state.q, state.policy_with_encoder, replay_buffer, observation
     )
     assert_allclose(value, 3.0 * scaled_value, rtol=1e-6)
+
+
+def test_mrq_policy_maximizes_mean_of_both_q_networks(pendulum_env):
+    state = create_mrq_state(pendulum_env, seed=0)
+    policy = state.policy_with_encoder.policy
+    encoder = state.policy_with_encoder.encoder
+    observation = np.random.default_rng(0).normal(size=(5, 3))
+    zs = encoder.encode_zs(observation)
+    activation_weight = 0.1
+
+    activation = policy.policy_net(zs)
+    zsa = encoder.encode_zsa(zs, policy.scale_output(activation))
+    q1 = state.q.q1(zsa)
+    q2 = state.q.q2(zsa)
+    # the test can only tell the mean from the minimum if the heads differ
+    assert np.all(q1 != q2)
+
+    policy_loss, (dpg_loss, regularization) = mrq_policy_loss(
+        policy, state.q, encoder, zs, activation_weight
+    )
+    assert_allclose(dpg_loss, -(0.5 * (q1 + q2)).mean(), rtol=1e-6)
+    assert_allclose(regularization, np.square(activation).mean(), rtol=1e-6)
+    assert_allclose(
+        policy_loss, dpg_loss + activation_weight * regularization, rtol=1e-6
+    )

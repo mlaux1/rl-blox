@@ -141,20 +141,22 @@ def mrq_loss(
 
 def mrq_policy_loss(
     policy: DeterministicTanhPolicy,
-    q: nnx.Module,
+    q: ContinuousClippedDoubleQNet,
     encoder: ModelBasedEncoder,
     zs: jnp.ndarray,
     activation_weight: float,
 ) -> tuple[float, tuple[float, float]]:
     """Compute the policy loss for MR.Q.
 
+    The policy maximizes the mean of both Q networks.
+
     Parameters
     ----------
     policy : DeterministicTanhPolicy
         The policy network.
 
-    q : nnx.Module
-        The Q-value network used to evaluate the policy.
+    q : ContinuousClippedDoubleQNet
+        The double Q network used to evaluate the policy.
 
     encoder : ModelBasedEncoder
         The encoder network to encode the state-action pairs.
@@ -177,7 +179,7 @@ def mrq_policy_loss(
     action = policy.scale_output(activation)
     zsa = encoder.encode_zsa(zs, action)
     # - to perform gradient ascent with a minimizer
-    dpg_loss = -q(zsa).mean()
+    dpg_loss = -q.mean(zsa).mean()
     policy_regularization = jnp.square(activation).mean()
     policy_loss = dpg_loss + activation_weight * policy_regularization
     return policy_loss, (dpg_loss, policy_regularization)
