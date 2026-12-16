@@ -202,7 +202,8 @@ def train_td3(
     policy_delay: int = 2,
     batch_size: int = 256,
     gradient_steps: int = 1,
-    exploration_noise: float = 0.2,
+    exploration_noise: float = 0.1,
+    target_policy_noise: float = 0.2,
     noise_clip: float = 0.5,
     learning_starts: int = 25_000,
     replay_buffer: ReplayBuffer | None = None,
@@ -229,8 +230,11 @@ def train_td3(
     1. Clipped Double Q-Learning to mitigate overestimation bias of the value
        (see :class:`~.blox.double_qnet.ContinuousClippedDoubleQNet`)
     2. Delayed policy updates, controlled by the parameter ``policy_delay``
-    3. Target policy smoothing, i.e., sampling from the behavior policy with
-       clipped noise (parameter ``noise_clip``) for the critic update.
+    3. Target policy smoothing, i.e., adding clipped noise (parameters
+       ``target_policy_noise`` and ``noise_clip``) to the target actions of
+       the critic update.
+
+    As in the paper, the policy maximizes the first Q network ``q.q1``.
 
     Parameters
     ----------
@@ -283,10 +287,13 @@ def train_td3(
         Exploration noise in action space. Will be scaled by half of the range
         of the action space.
 
+    target_policy_noise : float, optional
+        Noise added to the target actions of the critic update (target policy
+        smoothing). Will be scaled by half of the range of the action space.
+
     noise_clip : float, optional
-        Maximum absolute value of the exploration noise for sampling target
-        actions for the critic update. Will be scaled by half of the range
-        of the action space.
+        Maximum absolute value of the target policy noise. Will be scaled by
+        half of the range of the action space.
 
     learning_starts : int, optional
         Learning starts after this number of random steps was taken in the
@@ -435,13 +442,13 @@ def train_td3(
     )
     sample_next_actions = nnx.cached_partial(
         make_sample_target_actions(
-            env.action_space, exploration_noise, noise_clip
+            env.action_space, target_policy_noise, noise_clip
         ),
         policy_target,
     )
     train_step = nnx.cached_partial(_td3_train_step, q_optimizer, q, q_target)
     update_actor = nnx.cached_partial(
-        ddpg_update_actor, policy, policy_optimizer, q
+        ddpg_update_actor, policy, policy_optimizer, q.q1
     )
     update_policy_target = nnx.cached_partial(
         soft_target_net_update, policy, policy_target
