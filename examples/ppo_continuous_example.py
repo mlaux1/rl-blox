@@ -47,6 +47,7 @@ actor = GaussianMLP(
     hparams_model["actor_hidden_layers"],
     hparams_model["actor_activation"],
     nnx.Rngs(seed),
+    state_independent_std=True,
 )
 actor = GaussianPolicy(actor)
 

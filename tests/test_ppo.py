@@ -49,7 +49,8 @@ def test_ppo(cart_pole_envs):
     )
 
 
-def test_ppo_continuous():
+@pytest.mark.parametrize("state_independent_std", [False, True])
+def test_ppo_continuous(state_independent_std):
     envs = gym.make_vec(
         "Pendulum-v1",
         num_envs=2,
@@ -57,7 +58,11 @@ def test_ppo_continuous():
         vector_kwargs={"autoreset_mode": gym.vector.AutoresetMode.SAME_STEP},
     )
     state = create_policy_gradient_continuous_state(
-        envs, policy_hidden_nodes=[8], value_network_hidden_nodes=[8], seed=0
+        envs,
+        policy_state_independent_std=state_independent_std,
+        policy_hidden_nodes=[8],
+        value_network_hidden_nodes=[8],
+        seed=0,
     )
     actor = state.policy
 

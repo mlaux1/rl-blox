@@ -101,6 +101,25 @@ def test_data_collection_continuous(inverted_pendulum_env):
     assert dataset.average_return() == 5.8
 
 
+def test_create_policy_gradient_continuous_state_state_independent_std(
+    inverted_pendulum_env,
+):
+    state = create_policy_gradient_continuous_state(
+        inverted_pendulum_env, policy_state_independent_std=True, seed=0
+    )
+    observations = jax.random.normal(jax.random.key(0), (5, 4))
+    actions = jax.random.normal(jax.random.key(1), (5, 1))
+
+    assert state.policy.net.state_independent_std
+    _, log_var = state.policy.net(observations)
+    assert_array_equal(log_var, jnp.zeros((5, 1)))
+    grads = nnx.grad(
+        lambda p: -p.log_probability(observations, actions).mean()
+    )(state.policy)
+    state.policy_optimizer.update(state.policy, grads)
+    assert state.policy.net.log_std[0] != 0.0
+
+
 def test_discounted_reward_to_go():
     assert_array_equal(
         discounted_reward_to_go([1.0, 2.0, 3.0], 0.9), [5.23, 4.7, 3.0]
