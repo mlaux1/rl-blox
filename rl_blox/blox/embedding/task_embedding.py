@@ -470,13 +470,19 @@ class ModelBasedMTEncoder(nnx.Module):
         zsa = self.zsa(jnp.concatenate((zs, za), axis=-1))
         return jnp.concatenate((zsa, embedding), axis=-1)
 
-    def encode_zs(self, observation: jnp.ndarray) -> jnp.ndarray:
+    def encode_zs(
+        self, observation: jnp.ndarray, normalize: bool = True
+    ) -> jnp.ndarray:
         """Encodes the observation into a latent state representation.
 
         Parameters
         ----------
         observation : array, shape (n_samples, n_state_features)
             Observations with the task ID as first feature.
+
+        normalize : bool, optional
+            Apply the layer normalization and the activation function to the
+            output of the state encoder.
 
         Returns
         -------
@@ -487,7 +493,8 @@ class ModelBasedMTEncoder(nnx.Module):
         zs = self.zs(
             jnp.concatenate((observation[..., 1:], embedding), axis=-1)
         )
-        zs = self.activation(self.zs_layer_norm(zs))
+        if normalize:
+            zs = self.activation(self.zs_layer_norm(zs))
         return jnp.concatenate((zs, embedding), axis=-1)
 
     def model_head(

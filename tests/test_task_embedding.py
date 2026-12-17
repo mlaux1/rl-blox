@@ -398,6 +398,20 @@ def test_encoder_target_matches_online_after_hard_update():
         assert_array_equal(output, target_output)
 
 
+def test_encoder_latent_state_without_normalization():
+    encoder = make_encoder()
+    observations = make_observations([0, 2, 1])
+
+    zs = encoder.encode_zs(observations, normalize=False)
+
+    embedding = encoder.task_embedding.embed(observations)
+    assert_array_equal(
+        zs[:, :8],
+        encoder.zs(jnp.concatenate((observations[:, 1:], embedding), axis=-1)),
+    )
+    assert_array_equal(zs[:, 8:], embedding)
+
+
 def make_mt_mrq_task_set():
     def set_gravity(env, context):
         env.unwrapped.g = context[0]
@@ -489,6 +503,39 @@ def test_mrq_with_task_embedding_under_uts():
     embeddings = encoder.task_embedding.task_embeddings[...]
     assert np.all(np.any(embeddings != initial_embedding, 1))
     assert np.all(embedding_norms(encoder.task_embedding) <= 1.0 + 1e-6)
+
+
+def test_mt_mrq_without_normalized_targets():
+    env = make_mt_mrq_task_set().get_task(1)
+    state = make_mt_mrq_state(env)
+    encoder = state.policy_with_encoder.encoder
+    initial_params = [
+        np.array(p) for p in jax.tree.leaves(nnx.state(encoder, nnx.Param))
+    ]
+
+    train_mrq(
+        env,
+        state.policy_with_encoder,
+        state.encoder_optimizer,
+        state.policy_optimizer,
+        state.q,
+        state.q_optimizer,
+        state.the_bins,
+        seed=0,
+        total_timesteps=30,
+        target_delay=5,
+        batch_size=8,
+        learning_starts=20,
+        normalize_targets=False,
+        progress_bar=False,
+    )
+
+    params = jax.tree.leaves(nnx.state(encoder, nnx.Param))
+    assert all(np.all(np.isfinite(p)) for p in params)
+    assert not all(
+        np.array_equal(p, initial_p)
+        for p, initial_p in zip(params, initial_params, strict=True)
+    )
 
 
 @pytest.mark.parametrize(

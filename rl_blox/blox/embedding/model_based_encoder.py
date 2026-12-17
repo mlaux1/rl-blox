@@ -164,7 +164,9 @@ class ModelBasedEncoder(nnx.Module):
         za = self.activation(self.za(action))
         return self.zsa(jnp.concatenate((zs, za), axis=-1))
 
-    def encode_zs(self, observation: jnp.ndarray) -> jnp.ndarray:
+    def encode_zs(
+        self, observation: jnp.ndarray, normalize: bool = True
+    ) -> jnp.ndarray:
         """Encodes the observation into a latent state representation.
 
         Parameters
@@ -172,15 +174,23 @@ class ModelBasedEncoder(nnx.Module):
         observation : array, shape (n_samples, n_state_features)
             Observation representation.
 
+        normalize : bool, optional
+            Apply the layer normalization and, if
+            ``encoder_activation_in_last_layer`` is set, the activation
+            function to the output of the state encoder.
+
         Returns
         -------
         zs : array, shape (n_samples, zs_dim)
             Latent state representation.
         """
+        zs = self.zs(observation)
+        if not normalize:
+            return zs
         if self.encoder_activation_in_last_layer:
-            return self.activation(self.zs_layer_norm(self.zs(observation)))
+            return self.activation(self.zs_layer_norm(zs))
         else:
-            return self.zs_layer_norm(self.zs(observation))
+            return self.zs_layer_norm(zs)
 
     def model_head(
         self, zs: jnp.ndarray, action: jnp.ndarray
@@ -471,14 +481,11 @@ def model_based_encoder_loss(
     flat_next_observation = batch.next_observation.reshape(
         -1, *batch.next_observation.shape[2:]
     )
-    if normalize_targets:
-        flat_next_zs = jax.lax.stop_gradient(
-            encoder_target.encode_zs(flat_next_observation)
+    flat_next_zs = jax.lax.stop_gradient(
+        encoder_target.encode_zs(
+            flat_next_observation, normalize=normalize_targets
         )
-    else:
-        flat_next_zs = jax.lax.stop_gradient(
-            encoder_target.zs(flat_next_observation)
-        )
+    )
     next_zs = flat_next_zs.reshape(
         list(batch.next_observation.shape[:2]) + [-1]
     )
