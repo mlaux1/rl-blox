@@ -1,3 +1,4 @@
+import dataclasses
 from collections import namedtuple
 from functools import partial
 
@@ -27,6 +28,30 @@ from ..blox.target_net import hard_target_net_update
 from ..logging.logger import LoggerBase
 from .ddpg import make_sample_actions
 from .td3 import make_sample_target_actions
+
+
+@dataclasses.dataclass
+class RewardScales:
+    """Reward scales of MR.Q.
+
+    The critic of MR.Q predicts values divided by the reward scale.
+    :func:`train_mrq` updates both scales with the target networks. Pass the
+    same instance to every call of :func:`train_mrq` to keep them across
+    calls.
+
+    Parameters
+    ----------
+    reward_scale : float, optional
+        Mean absolute reward in the replay buffer at the last target network
+        update.
+
+    target_reward_scale : float, optional
+        Reward scale of the target critic, i.e., the reward scale before the
+        last target network update.
+    """
+
+    reward_scale: float = 1.0
+    target_reward_scale: float = 0.0
 
 
 @partial(
@@ -325,6 +350,7 @@ def train_mrq(
     replay_buffer: SubtrajectoryReplayBufferPER | None = None,
     policy_with_encoder_target: DeterministicPolicyWithEncoder | None = None,
     q_target: ContinuousClippedDoubleQNet | None = None,
+    reward_scales: RewardScales | None = None,
     logger: LoggerBase | None = None,
     global_step: int = 0,
     progress_bar: bool = True,
@@ -458,6 +484,11 @@ def train_mrq(
     q_target : ContinuousClippedDoubleQNet, optional
         Target action-value function approximator for the MR.Q algorithm.
 
+    reward_scales : RewardScales, optional
+        Reward scales of the critic and its target, which are updated with the
+        target networks. If not given, both are set to the mean absolute
+        reward in ``replay_buffer``, or to 1 and 0 if it is empty.
+
     logger : LoggerBase, optional
         Experiment logger.
 
@@ -495,6 +526,9 @@ def train_mrq(
 
     q_optimizer : nnx.Optimizer
         Optimizer for the action-value function approximator.
+
+    reward_scales : RewardScales
+        Reward scales of the critic and its target.
 
     replay_buffer : SubtrajectoryReplayBufferPER
         Episodic replay buffer for the MR.Q algorithm.
@@ -599,12 +633,12 @@ def train_mrq(
         activation_weight,
     )
 
-    # Python floats, so that the update is compiled only once
-    reward_scale = 1.0
-    target_reward_scale = 0.0
-    if len(replay_buffer) > 0:
-        reward_scale = float(replay_buffer.reward_scale())
-        target_reward_scale = reward_scale
+    if reward_scales is None:
+        reward_scales = RewardScales()
+        if len(replay_buffer) > 0:
+            # Python floats, so that the update is compiled only once
+            reward_scales.reward_scale = float(replay_buffer.reward_scale())
+            reward_scales.target_reward_scale = reward_scales.reward_scale
 
     episode_idx = 0
     if logger is not None:
@@ -650,8 +684,8 @@ def train_mrq(
                 )
                 hard_target_net_update(q, q_target)
 
-                target_reward_scale = reward_scale
-                reward_scale = float(replay_buffer.reward_scale())
+                reward_scales.target_reward_scale = reward_scales.reward_scale
+                reward_scales.reward_scale = float(replay_buffer.reward_scale())
 
                 replay_buffer.reset_max_priority()
 
@@ -665,7 +699,9 @@ def train_mrq(
                 if logger is not None:
                     log_step = step + 1
                     logger.record_stat(
-                        "reward scale", reward_scale, step=log_step
+                        "reward scale",
+                        reward_scales.reward_scale,
+                        step=log_step,
                     )
                     keys = [
                         "encoder loss",
@@ -699,8 +735,8 @@ def train_mrq(
             ) = _update_critic_and_policy(
                 next_actions,
                 batch,
-                reward_scale,
-                target_reward_scale,
+                reward_scales.reward_scale,
+                reward_scales.target_reward_scale,
             )
             replay_buffer.update_priority(
                 lap_priority(max_abs_td_error, lap_min_priority, lap_alpha)
@@ -746,6 +782,7 @@ def train_mrq(
             "q",
             "q_target",
             "q_optimizer",
+            "reward_scales",
             "replay_buffer",
             "global_step",
         ],
@@ -757,6 +794,7 @@ def train_mrq(
         q,
         q_target,
         q_optimizer,
+        reward_scales,
         replay_buffer,
         step,
     )

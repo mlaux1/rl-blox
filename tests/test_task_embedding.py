@@ -10,7 +10,7 @@ from flax import nnx
 from numpy.testing import assert_allclose, assert_array_equal
 
 from rl_blox.algorithm.ddqn import train_ddqn
-from rl_blox.algorithm.mrq import train_mrq
+from rl_blox.algorithm.mrq import RewardScales, train_mrq
 from rl_blox.algorithm.uniform_task_sampling import train_uts
 from rl_blox.blox.embedding.task_embedding import (
     ModelBasedMTEncoder,
@@ -466,6 +466,7 @@ def test_mrq_with_task_embedding_under_uts():
         the_bins=state.the_bins,
         q_target=nnx.clone(state.q),
         policy_with_encoder_target=nnx.clone(state.policy_with_encoder),
+        reward_scales=RewardScales(),
         batch_size=8,
         learning_starts=100,
         target_delay=10,

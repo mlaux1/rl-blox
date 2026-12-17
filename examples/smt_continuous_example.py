@@ -7,7 +7,11 @@ import numpy as np
 from flax import nnx
 
 from rl_blox.algorithm.ddpg import create_ddpg_state, train_ddpg
-from rl_blox.algorithm.mrq import create_mrq_state, train_mrq
+from rl_blox.algorithm.mrq import (
+    RewardScales,
+    create_mrq_state,
+    train_mrq,
+)
 from rl_blox.algorithm.sac import EntropyControl, create_sac_state, train_sac
 from rl_blox.algorithm.smt import train_smt
 from rl_blox.algorithm.td3 import create_td3_state, train_td3
@@ -175,6 +179,7 @@ elif backbone == "MR.Q":
         the_bins=state.the_bins,
         q_target=q_target,
         policy_with_encoder_target=policy_with_encoder_target,
+        reward_scales=RewardScales(),
         learning_starts=1_000,
     )
     get_policy = attrgetter("policy_with_encoder")

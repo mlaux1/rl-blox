@@ -170,3 +170,55 @@ def test_mrq_trains_encoder_before_value_updates(pendulum_env, monkeypatch):
     # each block of target_delay value updates starts with the encoder updates
     block = ["encoder"] + ["value"] * 5
     assert updates == block + block + ["encoder", "value"]
+
+
+def test_mrq_keeps_reward_scales_across_calls(pendulum_env, monkeypatch):
+    scales = []
+    original = mrq.update_critic_and_policy
+
+    def spy(*args, **kwargs):
+        scales.append(args[-2:])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(mrq, "update_critic_and_policy", spy)
+
+    state = _small_mrq_state(pendulum_env)
+    kwargs = dict(
+        learning_starts=20,
+        target_delay=5,
+        batch_size=8,
+        seed=0,
+        progress_bar=False,
+    )
+    result = train_mrq(
+        pendulum_env,
+        state.policy_with_encoder,
+        state.encoder_optimizer,
+        state.policy_optimizer,
+        state.q,
+        state.q_optimizer,
+        state.the_bins,
+        total_timesteps=33,
+        **kwargs,
+    )
+    # the second call starts within the block of updates from step 30
+    result2 = train_mrq(
+        pendulum_env,
+        result.policy_with_encoder,
+        result.encoder_optimizer,
+        result.policy_optimizer,
+        result.q,
+        result.q_optimizer,
+        state.the_bins,
+        total_timesteps=35,
+        replay_buffer=result.replay_buffer,
+        policy_with_encoder_target=result.policy_with_encoder_target,
+        q_target=result.q_target,
+        reward_scales=result.reward_scales,
+        global_step=result.global_step,
+        **kwargs,
+    )
+
+    assert result2.reward_scales is result.reward_scales
+    assert len(scales) == 15
+    assert scales[11:] == [scales[10]] * 4

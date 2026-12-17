@@ -7,7 +7,11 @@ from flax import nnx
 
 from rl_blox.algorithm.active_mt import train_active_mt
 from rl_blox.algorithm.ddpg import create_ddpg_state, train_ddpg
-from rl_blox.algorithm.mrq import create_mrq_state, train_mrq
+from rl_blox.algorithm.mrq import (
+    RewardScales,
+    create_mrq_state,
+    train_mrq,
+)
 from rl_blox.algorithm.sac import EntropyControl, create_sac_state, train_sac
 from rl_blox.algorithm.td3 import create_td3_state, train_td3
 from rl_blox.algorithm.td7 import create_td7_state, train_td7
@@ -126,6 +130,7 @@ elif backbone == "MR.Q":
         the_bins=state.the_bins,
         q_target=q_target,
         policy_with_encoder_target=policy_with_encoder_target,
+        reward_scales=RewardScales(),
     )
 else:
     assert backbone == "SAC", "Backbone must be either 'DDPG' or 'SAC'."
