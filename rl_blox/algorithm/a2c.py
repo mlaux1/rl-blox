@@ -13,6 +13,7 @@ from ..blox.function_approximator.policy_head import StochasticPolicyBase
 from ..blox.gae import compute_gae
 from ..blox.losses import stochastic_policy_gradient_pseudo_loss
 from ..blox.replay_buffer import ReplayBuffer
+from ..blox.state_value import critic_values
 from ..logging.logger import LoggerBase
 from .reinforce import train_value_function
 
@@ -139,7 +140,8 @@ def train_a2c(
         Optimizer for policy network.
 
     value_function : nnx.Module
-        Value network. Maps observations to expected returns.
+        Value network. Maps observations to expected returns of shape
+        (n_samples, 1).
 
     value_function_optimizer : nnx.Optimizer
         Optimizer for value function network.
@@ -308,7 +310,8 @@ def prepare_a2c_batch(
     rollout_buffer : ReplayBuffer
         The buffer containing the batch of experience.
     value_function : nnx.Module
-        The critic network to estimate values.
+        The critic network to estimate values. It maps observations to values
+        of shape (n_samples, 1).
     last_observation : jnp.ndarray
         The observation at the end of the batch used for bootstrapping.
     action_space : gym.spaces.Space
@@ -339,10 +342,9 @@ def prepare_a2c_batch(
 
     flat_obs = obs.reshape(-1, *obs.shape[2:])
 
-    values = value_function(flat_obs).squeeze()
-    values = values.reshape(T, N)
+    values = critic_values(value_function, flat_obs).reshape(T, N)
 
-    next_values_bootstrap = value_function(last_observation).squeeze()
+    next_values_bootstrap = critic_values(value_function, last_observation)
     bootstrap_expanded = jnp.expand_dims(next_values_bootstrap, 0)
 
     all_next_values = jnp.concatenate([values[1:], bootstrap_expanded], axis=0)
