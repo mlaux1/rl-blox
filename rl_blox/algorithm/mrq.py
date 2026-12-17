@@ -104,7 +104,10 @@ def mrq_loss(
     reward_scale: float,
     target_reward_scale: float,
 ) -> tuple[jnp.ndarray, tuple[jnp.ndarray, float, jnp.ndarray]]:
-    """Compute the MR.Q critic loss."""
+    """Compute the MR.Q critic loss.
+
+    The loss is the Huber loss averaged over the batch and both Q networks.
+    """
     observation, action, reward, next_observation, terminated, _ = batch
 
     n_step_return, discount = discounted_n_step_return(
@@ -131,7 +134,7 @@ def mrq_loss(
 
     max_abs_td_error = jnp.maximum(td_error1, td_error2)
 
-    value_loss = (
+    value_loss = 0.5 * (
         huber_loss(td_error1, 1.0).mean() + huber_loss(td_error2, 1.0).mean()
     )
 

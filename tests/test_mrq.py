@@ -1,9 +1,11 @@
 import numpy as np
+import optax
 from numpy.testing import assert_allclose
 
 from rl_blox.algorithm import mrq
 from rl_blox.algorithm.mrq import (
     create_mrq_state,
+    mrq_loss,
     mrq_policy_loss,
     mrq_value,
     train_mrq,
@@ -90,6 +92,35 @@ def test_mrq_policy_maximizes_mean_of_both_q_networks(pendulum_env):
     assert_allclose(
         policy_loss, dpg_loss + activation_weight * regularization, rtol=1e-6
     )
+
+
+def test_mrq_value_loss_averages_both_q_networks(pendulum_env):
+    state = create_mrq_state(pendulum_env, seed=0)
+    encoder = state.policy_with_encoder.encoder
+    rng = np.random.default_rng(0)
+    observation = rng.normal(size=(8, 3))
+    action = rng.uniform(-2.0, 2.0, size=(8, 1))
+    reward = 3.0 * rng.normal(size=(8, 1))
+    terminated = np.zeros((8, 1))
+    batch = (observation, action, reward, observation, terminated, terminated)
+
+    # without bootstrapping, the target is the reward
+    value_loss, _ = mrq_loss(
+        state.q,
+        state.q,
+        encoder,
+        encoder,
+        action,
+        batch,
+        gamma=0.99,
+        reward_scale=1.0,
+        target_reward_scale=0.0,
+    )
+
+    zsa = encoder.encode_zsa(encoder.encode_zs(observation), action)
+    q = np.stack((state.q.q1(zsa).squeeze(), state.q.q2(zsa).squeeze()))
+    expected = optax.huber_loss(q, reward[:, 0], delta=1.0).mean()
+    assert_allclose(value_loss, expected, rtol=1e-6)
 
 
 def _small_mrq_state(env, seed=0):
