@@ -19,6 +19,7 @@ from ..blox.function_approximator.policy_head import (
     StochasticPolicyBase,
 )
 from ..blox.losses import mse_value_loss, stochastic_policy_gradient_pseudo_loss
+from ..blox.state_value import critic_values
 from ..logging.logger import LoggerBase
 
 
@@ -262,8 +263,9 @@ def reinforce_gradient(
         Probabilistic policy that we want to update and has been used for
         exploration.
     value_function
-        Estimated value function that should be used as a baseline. Set it to
-        None if you do not want to use a baseline.
+        Estimated value function that should be used as a baseline. It maps
+        observations to values of shape (n_samples, 1). Set it to None if you
+        do not want to use a baseline.
     observations
         Samples that were collected with the policy.
     actions
@@ -292,7 +294,7 @@ def reinforce_gradient(
     """
     if value_function is not None:
         # state-value function as baseline, weights are advantages
-        baseline = value_function(observations).squeeze()
+        baseline = critic_values(value_function, observations)
     else:
         # no baseline, weights are MC returns
         baseline = jnp.zeros_like(returns)
@@ -461,7 +463,8 @@ def train_reinforce(
         Optimizer for policy network.
 
     value_function : nnx.Module or None, optional
-        Policy network. Maps observations to expected returns.
+        Value network. Maps observations to expected returns of shape
+        (n_samples, 1).
 
     value_function_optimizer : nnx.Optimizer or None, optional
         Optimizer for value function network.

@@ -13,8 +13,8 @@ from rl_blox.algorithm.reinforce import create_policy_gradient_continuous_state
 from rl_blox.blox.gae import compute_gae
 
 
-@pytest.mark.parametrize("num_envs", [1, 2])
-def test_a2c(inverted_pendulum_env, num_envs):
+@pytest.mark.parametrize("num_envs, steps_per_update", [(1, 5), (2, 5), (1, 1)])
+def test_a2c(inverted_pendulum_env, num_envs, steps_per_update):
     env_id = inverted_pendulum_env.spec.id
 
     def make_env():
@@ -41,7 +41,7 @@ def test_a2c(inverted_pendulum_env, num_envs):
         ac_state.value_function_optimizer,
         seed=42,
         total_timesteps=50,
-        steps_per_update=5,
+        steps_per_update=steps_per_update,
     )
 
     envs.close()

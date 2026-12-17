@@ -4,12 +4,34 @@ import pytest
 from flax import nnx
 from numpy.testing import assert_almost_equal
 
+from rl_blox.blox.function_approximator.mlp import MLP
 from rl_blox.blox.losses import (
     ddqn_loss,
     huber_discrete_action_value_loss,
     masked_mse_loss,
+    mse_value_loss,
     nature_dqn_loss,
 )
+
+
+@pytest.mark.parametrize("n_samples", [1, 4])
+def test_mse_value_loss(n_samples):
+    v = MLP(3, 1, [8], "relu", rngs=nnx.Rngs(0))
+    observations = jax.random.normal(jax.random.key(0), (n_samples, 3))
+    targets = jnp.arange(n_samples, dtype=jnp.float32)
+
+    loss = mse_value_loss(observations, targets, v)
+
+    expected_loss = 0.5 * jnp.mean((v(observations)[:, 0] - targets) ** 2)
+    assert_almost_equal(loss, expected_loss, decimal=6)
+
+
+def test_mse_value_loss_requires_one_value_per_sample():
+    v = MLP(3, 1, [8], "relu", rngs=nnx.Rngs(0))
+    observations = jax.random.normal(jax.random.key(0), (4, 3))
+
+    with pytest.raises(AssertionError, match="shape"):
+        mse_value_loss(observations, jnp.zeros(4), lambda o: v(o)[:, 0])
 
 
 def test_masked_mse_loss_features():

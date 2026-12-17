@@ -10,6 +10,7 @@ from tqdm.rich import tqdm
 from ..blox.function_approximator.mlp import MLP
 from ..blox.function_approximator.policy_head import StochasticPolicyBase
 from ..blox.losses import stochastic_policy_gradient_pseudo_loss
+from ..blox.state_value import critic_values
 from ..logging.logger import LoggerBase
 from .reinforce import sample_trajectories, train_value_function
 
@@ -32,7 +33,8 @@ def actor_critic_policy_gradient(
         Probabilistic policy that we want to update and has been used for
         exploration.
     value_function
-        Estimated value function.
+        Estimated value function. It maps observations to values of shape
+        (n_samples, 1).
     observations
         Samples that were collected with the policy.
     actions
@@ -61,8 +63,8 @@ def actor_critic_policy_gradient(
         :math:`\delta_t = r_t + \gamma v(o_{t+1}) - v(o_t)` multiplied by the
         discounting factor for the step of the episode.
     """
-    v = value_function(observations).squeeze()
-    v_next = value_function(next_observations).squeeze()
+    v = critic_values(value_function, observations)
+    v_next = critic_values(value_function, next_observations)
     td_bootstrap_estimate = rewards + gamma * v_next - v
     weights = gamma_discount * td_bootstrap_estimate
 
@@ -101,10 +103,11 @@ def train_ac(
     policy_optimizer : nnx.Optimizer
         Optimizer for policy network.
 
-    value_function : nnx.Module or None, optional
-        Policy network. Maps observations to expected returns.
+    value_function : nnx.Module
+        Value network. Maps observations to expected returns of shape
+        (n_samples, 1).
 
-    value_function_optimizer : nnx.Optimizer or None, optional
+    value_function_optimizer : nnx.Optimizer
         Optimizer for value function network.
 
     seed : int, optional
