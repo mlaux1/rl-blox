@@ -59,6 +59,11 @@ def collect_trajectories(
     """
     Run and collect `batch_size` steps of each environment.
 
+    Actions from a continuous action space are clipped to its bounds before
+    they are passed to the environments. The trajectories contain the
+    sampled actions, so that their log probabilities are those of the
+    policy.
+
     Parameters
     ----------
     envs : gym.vector.VectorEnv
@@ -108,12 +113,16 @@ def collect_trajectories(
     next_values = []
     obs = envs.reset()[0] if last_observation is None else last_observation
 
+    action_space = envs.single_action_space
     subkeys = jax.random.split(key, batch_size)
     for i in range(batch_size):
         action = actor.sample(obs, subkeys[i])
-        next_obs, reward, terminated, truncated, info = envs.step(
-            np.asarray(action)
-        )
+        env_action = np.asarray(action)
+        if isinstance(action_space, gym.spaces.Box):
+            env_action = np.clip(
+                env_action, action_space.low, action_space.high
+            )
+        next_obs, reward, terminated, truncated, info = envs.step(env_action)
 
         observations.append(obs)
         actions.append(action)
@@ -301,6 +310,9 @@ def train_ppo(
 ) -> tuple[StochasticPolicyBase, nnx.Module, nnx.Optimizer, nnx.Optimizer]:
     """
     Train a PPO agent.
+
+    Actions from a continuous action space are clipped to its bounds before
+    they are passed to the environments.
 
     Parameters
     ----------

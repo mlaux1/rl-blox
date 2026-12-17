@@ -7,7 +7,7 @@ from flax import nnx
 from rl_blox.algorithm.ppo import train_ppo
 from rl_blox.blox.function_approximator.gaussian_mlp import GaussianMLP
 from rl_blox.blox.function_approximator.mlp import MLP
-from rl_blox.blox.function_approximator.policy_head import GaussianTanhPolicy
+from rl_blox.blox.function_approximator.policy_head import GaussianPolicy
 from rl_blox.logging.logger import AIMLogger
 
 env_name = "Pendulum-v1"
@@ -48,7 +48,7 @@ actor = GaussianMLP(
     hparams_model["actor_activation"],
     nnx.Rngs(seed),
 )
-actor = GaussianTanhPolicy(actor, action_space=envs.single_action_space)
+actor = GaussianPolicy(actor)
 
 critic = MLP(
     features,
@@ -93,7 +93,11 @@ env = gym.make(env_name, render_mode="human")
 obs, _ = env.reset(seed=seed)
 
 while True:
-    action = np.array(actor(jnp.array(obs))[0])
+    action = np.clip(
+        np.array(actor(jnp.array(obs))),
+        env.action_space.low,
+        env.action_space.high,
+    )
     obs, reward, terminated, truncated, _ = env.step(action)
     if terminated or truncated:
         obs, _ = env.reset()

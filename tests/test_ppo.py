@@ -140,6 +140,44 @@ def _critic(obs):
     return 10.0 * obs[:, :1] + obs[:, 1:2] + 3.0 * obs[:, 2:3]
 
 
+class _ActionRewardEnv(gym.Env):
+    observation_space = gym.spaces.Box(-1.0, 1.0, (1,), np.float32)
+    action_space = gym.spaces.Box(-1.0, 1.0, (1,), np.float32)
+
+    def reset(self, seed=None, options=None):
+        super().reset(seed=seed)
+        return np.zeros(1, np.float32), {}
+
+    def step(self, action):
+        # the reward is the action that the environment receives
+        return np.zeros(1, np.float32), float(action[0]), False, False, {}
+
+
+class _ConstantActor:
+    def sample(self, obs, key):
+        return jnp.array([[3.0], [-0.5]])
+
+
+def test_collect_trajectories_clips_actions_to_the_bounds():
+    envs = gym.vector.SyncVectorEnv(
+        [_ActionRewardEnv, _ActionRewardEnv],
+        autoreset_mode=gym.vector.AutoresetMode.SAME_STEP,
+    )
+    obs, _ = envs.reset(seed=0)
+    traj = collect_trajectories(
+        envs,
+        _ConstantActor(),
+        lambda obs: jnp.zeros((len(obs), 1)),
+        jax.random.key(0),
+        batch_size=2,
+        last_observation=obs,
+    )
+    envs.close()
+
+    assert_array_equal(traj.reward, [[1.0, -0.5], [1.0, -0.5]])
+    assert_array_equal(traj.action[..., 0], [[3.0, -0.5], [3.0, -0.5]])
+
+
 def test_collect_trajectories_episode_ends():
     envs = gym.make_vec(
         "Pendulum-v1",
