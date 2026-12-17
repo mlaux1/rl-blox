@@ -115,7 +115,7 @@ class StochasticPolicyBase(nnx.Module):
 
         Returns
         -------
-        entropy : array
+        entropy : array, shape (n_samples,)
             Entropy of policy for given observations.
         """
         raise NotImplementedError("Subclasses must implement entropy method.")
@@ -207,7 +207,7 @@ class GaussianTanhPolicy(StochasticPolicyBase):
     def entropy(self, observations: jnp.ndarray) -> jnp.ndarray:
         """Compute entropy of policy for given observation."""
         mean, std = self(observations)
-        return dist.Normal(loc=mean, scale=std).entropy()
+        return dist.MultivariateNormalDiag(loc=mean, scale_diag=std).entropy()
 
 
 class GaussianPolicy(StochasticPolicyBase):
@@ -264,10 +264,10 @@ class GaussianPolicy(StochasticPolicyBase):
 
     def entropy(self, observations: jnp.ndarray) -> jnp.ndarray:
         """Compute entropy of policy for given observation."""
-        mean, log_var = self(observations)
+        mean, log_var = self.net(observations)
         log_std = jnp.clip(0.5 * log_var, -20.0, 2.0)
         std = jnp.exp(log_std)
-        return dist.Normal(loc=mean, scale=std).entropy()
+        return dist.MultivariateNormalDiag(loc=mean, scale_diag=std).entropy()
 
 
 class SoftmaxPolicy(StochasticPolicyBase):

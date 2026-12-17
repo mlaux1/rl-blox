@@ -8,8 +8,12 @@ from flax import nnx
 from numpy.testing import assert_allclose, assert_array_equal
 
 from rl_blox.algorithm.ppo import collect_trajectories, ppo_loss, train_ppo
+from rl_blox.algorithm.reinforce import create_policy_gradient_continuous_state
 from rl_blox.blox.function_approximator.mlp import MLP
-from rl_blox.blox.function_approximator.policy_head import SoftmaxPolicy
+from rl_blox.blox.function_approximator.policy_head import (
+    GaussianTanhPolicy,
+    SoftmaxPolicy,
+)
 
 
 def test_ppo(cart_pole_envs):
@@ -46,6 +50,34 @@ def test_ppo(cart_pole_envs):
         optimizer_critic,
         iterations=5,
     )
+
+
+@pytest.mark.parametrize("tanh", [False, True])
+def test_ppo_continuous(tanh):
+    envs = gym.make_vec(
+        "Pendulum-v1",
+        num_envs=2,
+        vectorization_mode="sync",
+        vector_kwargs={"autoreset_mode": gym.vector.AutoresetMode.SAME_STEP},
+    )
+    state = create_policy_gradient_continuous_state(
+        envs, policy_hidden_nodes=[8], value_network_hidden_nodes=[8], seed=0
+    )
+    actor = state.policy
+    if tanh:
+        actor = GaussianTanhPolicy(actor.net, envs.single_action_space)
+
+    train_ppo(
+        envs,
+        actor,
+        state.value_function,
+        nnx.Optimizer(actor, optax.adam(1e-3), wrt=nnx.Param),
+        state.value_function_optimizer,
+        iterations=2,
+        batch_size=8,
+        progress_bar=False,
+    )
+    envs.close()
 
 
 def make_ppo_loss_inputs():
