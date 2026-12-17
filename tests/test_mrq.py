@@ -1,6 +1,7 @@
 import numpy as np
 from numpy.testing import assert_allclose
 
+from rl_blox.algorithm import mrq
 from rl_blox.algorithm.mrq import (
     create_mrq_state,
     mrq_policy_loss,
@@ -89,3 +90,52 @@ def test_mrq_policy_maximizes_mean_of_both_q_networks(pendulum_env):
     assert_allclose(
         policy_loss, dpg_loss + activation_weight * regularization, rtol=1e-6
     )
+
+
+def _small_mrq_state(env, seed=0):
+    return create_mrq_state(
+        env,
+        policy_hidden_nodes=[8],
+        q_hidden_nodes=[8],
+        encoder_zs_dim=8,
+        encoder_za_dim=8,
+        encoder_zsa_dim=8,
+        encoder_hidden_nodes=[8],
+        seed=seed,
+    )
+
+
+def test_mrq_trains_encoder_before_value_updates(pendulum_env, monkeypatch):
+    updates = []
+    for name, label in [
+        ("update_model_based_encoder", "encoder"),
+        ("update_critic_and_policy", "value"),
+    ]:
+        original = getattr(mrq, name)
+
+        def spy(*args, original=original, label=label, **kwargs):
+            updates.append(label)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(mrq, name, spy)
+
+    state = _small_mrq_state(pendulum_env)
+    train_mrq(
+        pendulum_env,
+        state.policy_with_encoder,
+        state.encoder_optimizer,
+        state.policy_optimizer,
+        state.q,
+        state.q_optimizer,
+        state.the_bins,
+        learning_starts=22,
+        total_timesteps=33,
+        target_delay=5,
+        batch_size=8,
+        seed=0,
+        progress_bar=False,
+    )
+
+    # each block of target_delay value updates starts with the encoder updates
+    block = ["encoder"] + ["value"] * 5
+    assert updates == block + block + ["encoder", "value"]

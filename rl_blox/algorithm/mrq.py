@@ -395,8 +395,10 @@ def train_mrq(
         Discount factor.
 
     target_delay : int, optional
-        Delayed target net updates. The target nets are updated every
-        ``target_delay`` steps.
+        Delayed target net updates. Every ``target_delay`` updates, starting
+        with the first, the target nets and reward scales are updated and the
+        encoder is trained for ``target_delay`` steps before the value
+        function and policy are updated.
 
     batch_size : int, optional
         Size of a batch during gradient computation.
@@ -567,8 +569,6 @@ def train_mrq(
         policy_with_encoder_target,
     )
 
-    epoch = max(0, global_step - learning_starts)
-
     _update_encoder = nnx.cached_partial(
         update_model_based_encoder,
         policy_with_encoder.encoder,
@@ -639,8 +639,9 @@ def train_mrq(
         )
 
         if step >= learning_starts:
-            epoch += 1
-            if epoch % target_delay == 0:
+            # every block of target_delay updates starts with the target
+            # updates and the encoder updates
+            if (step - learning_starts) % target_delay == 0:
                 hard_target_net_update(
                     policy_with_encoder, policy_with_encoder_target
                 )
