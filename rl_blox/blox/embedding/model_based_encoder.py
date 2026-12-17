@@ -433,8 +433,11 @@ def model_based_encoder_loss(
 
     The reward loss is :func:`~.blox.preprocessing.two_hot_cross_entropy_loss`.
     The dynamics loss is a mean squared error (MSE) loss between the predicted
-    latent state and the latent representation of the observed state. The
-    terminal loss is an MSE loss between the observed and predicted flag.
+    latent state and the latent representation of the observed state. It
+    compares the first ``zs_dim`` features, so it leaves out the task
+    embedding that :class:`~.blox.embedding.task_embedding.ModelBasedMTEncoder`
+    appends to the latent state. The terminal loss is an MSE loss between the
+    observed and predicted flag.
 
     Parameters
     ----------
@@ -518,7 +521,12 @@ def model_based_encoder_loss(
         target_zs_t = next_zs[:, t]
         target_reward_t = batch.reward[:, t]
         target_done_t = batch.terminated[:, t]
-        dynamics_loss = masked_mse_loss(pred_zs_t, target_zs_t, prev_not_done)
+        # without the task embedding that ModelBasedMTEncoder appends to zs
+        dynamics_loss = masked_mse_loss(
+            pred_zs_t[:, : encoder.zs_dim],
+            target_zs_t[:, : encoder.zs_dim],
+            prev_not_done,
+        )
         reward_loss = jnp.mean(
             two_hot_cross_entropy_loss(
                 the_bins, pred_reward_logits_t, target_reward_t
