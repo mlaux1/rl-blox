@@ -181,9 +181,15 @@ def ppo_loss(
     advantages: jnp.ndarray,
     returns: jnp.ndarray,
     clip: float = 0.2,
+    value_weight: float = 0.5,
+    entropy_weight: float = 0.0,
 ) -> jnp.ndarray:
     """
     Calculate the PPO loss.
+
+    The loss is the negative clipped surrogate objective plus
+    ``value_weight`` times the mean squared error of the values minus
+    ``entropy_weight`` times the mean entropy of the policy.
 
     Parameters
     ----------
@@ -203,7 +209,13 @@ def ppo_loss(
     returns : jnp.ndarray, shape (n_samples,)
         Computed returns.
     clip : float, optional
-        Clipping range for the PPO objective.
+        Clipping range of the probability ratio.
+    value_weight : float, optional
+        Weight of the value loss.
+    entropy_weight : float, optional
+        Weight of the entropy bonus. The entropy is only computed if the
+        weight is not 0, so that policies without a closed-form entropy can
+        be used. Under jit, it has to be a static argument.
 
     Returns
     -------
@@ -219,14 +231,42 @@ def ppo_loss(
     values = critic_values(critic, observations)
     value_loss = jnp.mean((returns - values) ** 2)
 
-    return (
-        policy_loss
-        + 0.5 * value_loss
-        - 0.01 * actor.entropy(observations).mean()
+    loss = policy_loss + value_weight * value_loss
+    if entropy_weight != 0.0:
+        loss -= entropy_weight * actor.entropy(observations).mean()
+    return loss
+
+
+def _minibatch_indices(
+    key: jnp.ndarray, n_samples: int, epochs: int, n_minibatches: int
+) -> jnp.ndarray:
+    """Shuffled sample indices with one row per minibatch.
+
+    Each epoch is a new permutation of all samples. The rows of the epochs
+    follow each other.
+    """
+    if n_samples % n_minibatches != 0:
+        raise ValueError(
+            f"n_minibatches={n_minibatches} does not divide the number of "
+            f"samples {n_samples}."
+        )
+    permutations = jax.vmap(lambda k: jax.random.permutation(k, n_samples))(
+        jax.random.split(key, epochs)
+    )
+    return permutations.reshape(
+        epochs * n_minibatches, n_samples // n_minibatches
     )
 
 
-@partial(nnx.jit, static_argnames="epochs")
+@partial(
+    nnx.jit,
+    static_argnames=(
+        "epochs",
+        "n_minibatches",
+        "entropy_weight",
+        "normalize_advantages",
+    ),
+)
 def update_ppo(
     actor: StochasticPolicyBase,
     critic: nnx.Module,
@@ -238,12 +278,23 @@ def update_ppo(
     terminated: jnp.ndarray,
     truncated: jnp.ndarray,
     next_value: jnp.ndarray,
+    key: jnp.ndarray,
     epochs: int = 1,
+    n_minibatches: int = 1,
+    gamma: float = 0.99,
+    gae_lambda: float = 0.95,
+    clip: float = 0.2,
+    value_weight: float = 0.5,
+    entropy_weight: float = 0.0,
+    normalize_advantages: bool = True,
 ) -> jnp.ndarray:
     """Updates the PPO agent.
 
     The advantages are computed per environment. All arrays have the layout
-    (n_steps, n_envs, ...) of :func:`collect_trajectories`.
+    (n_steps, n_envs, ...) of :func:`collect_trajectories`. Each epoch
+    shuffles the samples of all environments and splits them into
+    ``n_minibatches`` minibatches of equal size. Actor and critic are updated
+    once per minibatch.
 
     Arguments
     ---------
@@ -252,6 +303,10 @@ def update_ppo(
     critic : nnx.Module
         The critic network. It maps observations to values of shape
         (n_samples, 1).
+    optimizer_actor : nnx.Optimizer
+        Optimizer for the actor network.
+    optimizer_critic : nnx.Optimizer
+        Optimizer for the critic network.
     observation : jnp.ndarray, shape (n_steps, n_envs, ...)
         Array of observations.
     action : jnp.ndarray, shape (n_steps, n_envs, ...)
@@ -264,35 +319,86 @@ def update_ppo(
         Flags indicating episode truncation per step.
     next_value : jnp.ndarray, shape (n_steps, n_envs)
         Array of predicted next_values per step.
+    key : jnp.ndarray
+        Random key for shuffling the samples.
     epochs : int, optional
-        Number of training epochs.
+        Number of passes over the samples.
+    n_minibatches : int, optional
+        Number of minibatches per epoch. It has to divide n_steps * n_envs.
+    gamma : float, optional
+        Discount factor.
+    gae_lambda : float, optional
+        Lambda of the generalized advantage estimation.
+    clip : float, optional
+        Clipping range of the probability ratio.
+    value_weight : float, optional
+        Weight of the value loss.
+    entropy_weight : float, optional
+        Weight of the entropy bonus.
+    normalize_advantages : bool, optional
+        Normalize the advantages of each minibatch to mean 0 and standard
+        deviation 1.
 
     Returns
     -------
     loss_val : jnp.ndarray
-        Calculated loss.
+        Loss of the last minibatch before its update.
     """
     n_steps, n_envs = reward.shape
     observation = observation.reshape(n_steps * n_envs, *observation.shape[2:])
     action = action.reshape(n_steps * n_envs, *action.shape[2:])
     value = critic_values(critic, observation).reshape(n_steps, n_envs)
     # GAE per environment (in_axes=1), then flatten for the loss
-    advs, returns = jax.vmap(compute_gae, in_axes=(1, 1, 1, 1, 1), out_axes=1)(
-        reward, value, next_value, terminated, truncated
+    advantages, returns = jax.vmap(
+        partial(compute_gae, gamma=gamma, lmbda=gae_lambda),
+        in_axes=(1, 1, 1, 1, 1),
+        out_axes=1,
+    )(reward, value, next_value, terminated, truncated)
+    samples = (
+        actor.log_probability(observation, action),
+        observation,
+        action,
+        advantages.reshape(-1),
+        returns.reshape(-1),
     )
-    advs = advs.reshape(-1)
-    returns = returns.reshape(-1)
-    logp = actor.log_probability(observation, action)
-    loss_grad_fn = nnx.value_and_grad(ppo_loss, argnums=(0, 1))
+    minibatches = _minibatch_indices(
+        key, n_steps * n_envs, epochs, n_minibatches
+    )
 
-    for _ in range(epochs):
-        (loss_val), (grad_actor, grad_critic) = loss_grad_fn(
-            actor, critic, logp, observation, action, advs, returns
+    @nnx.scan(in_axes=(nnx.Carry, None, 0), out_axes=(nnx.Carry, 0))
+    def minibatch_update(models, samples, indices):
+        actor, critic, optimizer_actor, optimizer_critic = models
+        old_logps, observation, action, advantages, returns = (
+            x[indices] for x in samples
+        )
+        if normalize_advantages:
+            advantages = (advantages - advantages.mean()) / (
+                advantages.std() + 1e-8
+            )
+        loss, (grad_actor, grad_critic) = nnx.value_and_grad(
+            ppo_loss, argnums=(0, 1)
+        )(
+            actor,
+            critic,
+            old_logps,
+            observation,
+            action,
+            advantages,
+            returns,
+            clip,
+            value_weight,
+            entropy_weight,
         )
         optimizer_actor.update(actor, grad_actor)
         optimizer_critic.update(critic, grad_critic)
+        return (actor, critic, optimizer_actor, optimizer_critic), loss
 
-    return loss_val
+    _, losses = minibatch_update(
+        (actor, critic, optimizer_actor, optimizer_critic),
+        samples,
+        minibatches,
+    )
+    return losses[-1]
 
 
 def train_ppo(
@@ -304,6 +410,13 @@ def train_ppo(
     iterations: int = 3000,
     epochs: int = 1,
     batch_size: int = 64,
+    n_minibatches: int = 1,
+    gamma: float = 0.99,
+    gae_lambda: float = 0.95,
+    clip: float = 0.2,
+    value_weight: float = 0.5,
+    entropy_weight: float = 0.0,
+    normalize_advantages: bool = True,
     seed: int = 1,
     logger: LoggerBase | None = None,
     progress_bar: bool = True,
@@ -312,7 +425,8 @@ def train_ppo(
     Train a PPO agent.
 
     Actions from a continuous action space are clipped to its bounds before
-    they are passed to the environments.
+    they are passed to the environments. The gradients can be clipped with
+    the optimizers, e.g., with ``optax.clip_by_global_norm``.
 
     Parameters
     ----------
@@ -330,9 +444,27 @@ def train_ppo(
     iterations : int, optional
         Number of training iterations.
     epochs : int, optional
-        Number of training epochs per iteration.
+        Number of passes over the samples of an iteration.
     batch_size : int, optional
-        Batch size per update.
+        Number of steps per environment and iteration. The steps of all
+        environments are the samples of an iteration.
+    n_minibatches : int, optional
+        Number of minibatches per epoch. It has to divide
+        batch_size * n_envs.
+    gamma : float, optional
+        Discount factor.
+    gae_lambda : float, optional
+        Lambda of the generalized advantage estimation.
+    clip : float, optional
+        Clipping range of the probability ratio.
+    value_weight : float, optional
+        Weight of the value loss.
+    entropy_weight : float, optional
+        Weight of the entropy bonus. The entropy is only computed if the
+        weight is not 0.
+    normalize_advantages : bool, optional
+        Normalize the advantages of each minibatch to mean 0 and standard
+        deviation 1.
     seed : int, optional
         Random seed for reproducibility.
     logger : LoggerBase, optional
@@ -366,7 +498,7 @@ def train_ppo(
 
     global_step = 0
     for iteration in trange(iterations, disable=not progress_bar):
-        key, subkey = jax.random.split(key)
+        key, subkey, update_key = jax.random.split(key, 3)
         (
             observation,
             action,
@@ -398,7 +530,15 @@ def train_ppo(
             terminated,
             truncated,
             next_value,
+            update_key,
             epochs,
+            n_minibatches,
+            gamma,
+            gae_lambda,
+            clip,
+            value_weight,
+            entropy_weight,
+            normalize_advantages,
         )
 
         if logger is not None:
