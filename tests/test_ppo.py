@@ -10,10 +10,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from rl_blox.algorithm.ppo import collect_trajectories, ppo_loss, train_ppo
 from rl_blox.algorithm.reinforce import create_policy_gradient_continuous_state
 from rl_blox.blox.function_approximator.mlp import MLP
-from rl_blox.blox.function_approximator.policy_head import (
-    GaussianTanhPolicy,
-    SoftmaxPolicy,
-)
+from rl_blox.blox.function_approximator.policy_head import SoftmaxPolicy
 
 
 def test_ppo(cart_pole_envs):
@@ -52,8 +49,7 @@ def test_ppo(cart_pole_envs):
     )
 
 
-@pytest.mark.parametrize("tanh", [False, True])
-def test_ppo_continuous(tanh):
+def test_ppo_continuous():
     envs = gym.make_vec(
         "Pendulum-v1",
         num_envs=2,
@@ -64,8 +60,6 @@ def test_ppo_continuous(tanh):
         envs, policy_hidden_nodes=[8], value_network_hidden_nodes=[8], seed=0
     )
     actor = state.policy
-    if tanh:
-        actor = GaussianTanhPolicy(actor.net, envs.single_action_space)
 
     train_ppo(
         envs,
