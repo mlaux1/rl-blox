@@ -1,8 +1,9 @@
 import gymnasium as gym
 import jax
 import jax.numpy as jnp
+import pytest
 from flax import nnx
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 
 from rl_blox.algorithm.mrq import create_mrq_state
 from rl_blox.algorithm.sac import create_sac_state
@@ -11,7 +12,7 @@ from rl_blox.blox.embedding.model_based_encoder import (
     policy_with_encoder_value,
 )
 from rl_blox.blox.function_approximator.mlp import MLP
-from rl_blox.blox.state_value import greedy_value, policy_value
+from rl_blox.blox.state_value import critic_values, greedy_value, policy_value
 
 N_SAMPLES = 5
 # Jitted and eager float32 computations round differently, which matters
@@ -21,6 +22,26 @@ ATOL = 1e-5
 
 def make_observations(n_features):
     return jax.random.normal(jax.random.key(0), (N_SAMPLES, n_features))
+
+
+@pytest.mark.parametrize("n_samples", [1, N_SAMPLES])
+def test_critic_values_removes_the_value_axis(n_samples):
+    critic = MLP(4, 1, [8], "relu", rngs=nnx.Rngs(0))
+    observation = make_observations(4)[:n_samples]
+
+    values = critic_values(critic, observation)
+
+    assert values.shape == (n_samples,)
+    assert_array_equal(values, critic(observation)[:, 0])
+
+
+@pytest.mark.parametrize("output_shape", [(N_SAMPLES,), (N_SAMPLES, 2), (1, 1)])
+def test_critic_values_requires_one_value_per_sample(output_shape):
+    def critic(observation):
+        return jnp.zeros(output_shape)
+
+    with pytest.raises(AssertionError, match="shape"):
+        critic_values(critic, make_observations(4))
 
 
 def test_greedy_value_is_maximum_q_value():

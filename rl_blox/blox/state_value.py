@@ -1,5 +1,40 @@
+from collections.abc import Callable
+
+import chex
 import jax.numpy as jnp
 from flax import nnx
+
+
+def critic_values(
+    critic: Callable[[jnp.ndarray], jnp.ndarray], inputs: jnp.ndarray
+) -> jnp.ndarray:
+    """Values that a critic predicts for a batch of inputs.
+
+    A critic predicts one value per sample with the shape (n_samples, 1),
+    like an MLP with one output. This function checks the shape and removes
+    the last axis, so that the values match the shape of rewards and returns.
+
+    Parameters
+    ----------
+    critic : callable
+        Critic, e.g., a state-value function.
+
+    inputs : array, shape (n_samples, ...)
+        Inputs of the critic, e.g., observations.
+
+    Returns
+    -------
+    values : array, shape (n_samples,)
+        Values.
+
+    Raises
+    ------
+    AssertionError
+        If the output of the critic doesn't have the shape (n_samples, 1).
+    """
+    values = critic(inputs)
+    chex.assert_shape(values, (inputs.shape[0], 1))
+    return values[:, 0]
 
 
 @nnx.jit

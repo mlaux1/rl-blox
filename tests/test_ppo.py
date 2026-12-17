@@ -3,10 +3,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import optax
+import pytest
 from flax import nnx
 from numpy.testing import assert_allclose, assert_array_equal
 
-from rl_blox.algorithm.ppo import collect_trajectories, train_ppo
+from rl_blox.algorithm.ppo import collect_trajectories, ppo_loss, train_ppo
 from rl_blox.blox.function_approximator.mlp import MLP
 from rl_blox.blox.function_approximator.policy_head import SoftmaxPolicy
 
@@ -45,6 +46,55 @@ def test_ppo(cart_pole_envs):
         optimizer_critic,
         iterations=5,
     )
+
+
+def make_ppo_loss_inputs():
+    actor = SoftmaxPolicy(MLP(3, 2, [8], "relu", nnx.Rngs(0)))
+    rng = np.random.default_rng(0)
+    observations = jnp.asarray(rng.normal(size=(5, 3)), jnp.float32)
+    actions = jnp.asarray([0, 1, 1, 0, 1])
+    logps = actor.log_probability(observations, actions)
+    advantages = jnp.asarray(rng.normal(size=5), jnp.float32)
+    returns = jnp.asarray(rng.normal(size=5), jnp.float32)
+    return actor, logps, observations, actions, advantages, returns
+
+
+def test_ppo_value_loss_compares_each_value_with_its_return():
+    actor, logps, observations, actions, advantages, returns = (
+        make_ppo_loss_inputs()
+    )
+    critic = MLP(3, 1, [8], "relu", nnx.Rngs(1))
+
+    loss = ppo_loss(
+        actor, critic, logps, observations, actions, advantages, returns
+    )
+
+    # the probability ratios are 1, so the policy loss is -mean(advantages)
+    values = critic(observations)[:, 0]
+    expected_loss = (
+        -jnp.mean(advantages)
+        + 0.5 * jnp.mean((returns - values) ** 2)
+        - 0.01 * jnp.mean(actor.entropy(observations))
+    )
+    assert_allclose(loss, expected_loss, rtol=1e-5)
+
+
+def test_ppo_requires_critic_outputs_with_one_column():
+    actor, logps, observations, actions, advantages, returns = (
+        make_ppo_loss_inputs()
+    )
+    mlp = MLP(3, 1, [8], "relu", nnx.Rngs(1))
+
+    with pytest.raises(AssertionError, match="shape"):
+        ppo_loss(
+            actor,
+            lambda observations: mlp(observations)[:, 0],
+            logps,
+            observations,
+            actions,
+            advantages,
+            returns,
+        )
 
 
 class _ZeroActor:

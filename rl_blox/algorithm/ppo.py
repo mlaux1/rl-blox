@@ -11,6 +11,7 @@ from tqdm.rich import trange
 
 from ..blox.function_approximator.policy_head import StochasticPolicyBase
 from ..blox.gae import compute_gae
+from ..blox.state_value import critic_values
 from ..logging.logger import LoggerBase
 
 
@@ -65,7 +66,8 @@ def collect_trajectories(
     actor : StochasticPolicyBase
         The actor network.
     critic : nnx.Module
-        The critic network.
+        The critic network. It maps observations to values of shape
+        (n_samples, 1).
     key : jnp.ndarray
         Random key.
     batch_size : int, optional
@@ -131,7 +133,7 @@ def collect_trajectories(
 
         # bootstrap from the final observation, not from the first
         # observation of the next episode (SAME_STEP autoreset)
-        next_value = critic(_final_observation(next_obs, info)).flatten()
+        next_value = critic_values(critic, _final_observation(next_obs, info))
         terminated_arr.append(terminated)
         truncated_arr.append(truncated)
         next_values.append(next_value)
@@ -179,16 +181,17 @@ def ppo_loss(
     actor : StochasticPolicyBase
         The actor network.
     critic : nnx.Module
-        The critic network.
-    old_logps : jnp.ndarray
+        The critic network. It maps observations to values of shape
+        (n_samples, 1).
+    old_logps : jnp.ndarray, shape (n_samples,)
         Log probabilities of actions calculated during rollout.
-    observations : jnp.ndarray
+    observations : jnp.ndarray, shape (n_samples, ...)
         Batch of observations.
-    actions : jnp.ndarray
+    actions : jnp.ndarray, shape (n_samples, ...)
         Actions taken in each observation.
-    advantages : jnp.ndarray
+    advantages : jnp.ndarray, shape (n_samples,)
         Estimated advantages for each action.
-    returns : jnp.ndarray
+    returns : jnp.ndarray, shape (n_samples,)
         Computed returns.
     clip : float, optional
         Clipping range for the PPO objective.
@@ -204,7 +207,7 @@ def ppo_loss(
     surrogate2 = jnp.clip(ratios, 1 - clip, 1 + clip) * advantages
     policy_loss = -jnp.mean(jnp.minimum(surrogate1, surrogate2))
 
-    values = critic(observations)
+    values = critic_values(critic, observations)
     value_loss = jnp.mean((returns - values) ** 2)
 
     return (
@@ -238,7 +241,8 @@ def update_ppo(
     actor : StochasticPolicyBase
         The actor network
     critic : nnx.Module
-        The critic network
+        The critic network. It maps observations to values of shape
+        (n_samples, 1).
     observation : jnp.ndarray, shape (n_steps, n_envs, ...)
         Array of observations.
     action : jnp.ndarray, shape (n_steps, n_envs, ...)
@@ -262,7 +266,7 @@ def update_ppo(
     n_steps, n_envs = reward.shape
     observation = observation.reshape(n_steps * n_envs, *observation.shape[2:])
     action = action.reshape(n_steps * n_envs, *action.shape[2:])
-    value = critic(observation).reshape(n_steps, n_envs)
+    value = critic_values(critic, observation).reshape(n_steps, n_envs)
     # GAE per environment (in_axes=1), then flatten for the loss
     advs, returns = jax.vmap(compute_gae, in_axes=(1, 1, 1, 1, 1), out_axes=1)(
         reward, value, next_value, terminated, truncated
@@ -305,7 +309,8 @@ def train_ppo(
     actor : StochasticPolicyBase
         The actor network.
     critic : nnx.Module
-        The critic network.
+        The critic network. It maps observations to values of shape
+        (n_samples, 1).
     optimizer_actor : nnx.Optimizer
         Optimizer for the actor network.
     optimizer_critic : nnx.Optimizer

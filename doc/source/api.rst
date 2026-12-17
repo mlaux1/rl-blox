@@ -146,6 +146,7 @@ Functional Blox
    return_estimates.discounted_n_step_return
    gae.compute_gae
    rollout.pad_transitions
+   state_value.critic_values
    state_value.greedy_value
    state_value.policy_value
    multitask.train_task
