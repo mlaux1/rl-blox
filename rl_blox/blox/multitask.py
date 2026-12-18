@@ -31,6 +31,7 @@ BACKBONE_STATE = (
     "critic_target",
     "policy_with_encoder_target",
     "entropy_control",
+    "reward_scales",
 )
 """Arguments of backbone algorithms that are created anew if not passed."""
 

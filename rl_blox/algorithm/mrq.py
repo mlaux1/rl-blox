@@ -1,3 +1,4 @@
+import dataclasses
 from collections import namedtuple
 from functools import partial
 
@@ -27,6 +28,35 @@ from ..blox.target_net import hard_target_net_update
 from ..logging.logger import LoggerBase
 from .ddpg import make_sample_actions
 from .td3 import make_sample_target_actions
+
+
+@dataclasses.dataclass
+class RewardScales:
+    """Reward scales of MR.Q.
+
+    The critic of MR.Q predicts values divided by the reward scale.
+    :func:`train_mrq` updates both scales with the target networks. Pass the
+    same instance to every call of :func:`train_mrq` to keep them across
+    calls.
+
+    A new instance has the scales of an empty replay buffer, 1 and 0. With a
+    target reward scale of 0, the critic's targets have no bootstrap term. If
+    the replay buffer already holds transitions, set both scales to its
+    reward scale, as :func:`train_mrq` does when it gets no reward scales.
+
+    Parameters
+    ----------
+    reward_scale : float, optional
+        Mean absolute reward in the replay buffer at the last target network
+        update.
+
+    target_reward_scale : float, optional
+        Reward scale of the target critic, i.e., the reward scale before the
+        last target network update.
+    """
+
+    reward_scale: float = 1.0
+    target_reward_scale: float = 0.0
 
 
 @partial(
@@ -104,7 +134,10 @@ def mrq_loss(
     reward_scale: float,
     target_reward_scale: float,
 ) -> tuple[jnp.ndarray, tuple[jnp.ndarray, float, jnp.ndarray]]:
-    """Compute the MR.Q critic loss."""
+    """Compute the MR.Q critic loss.
+
+    The loss is the Huber loss averaged over the batch and both Q networks.
+    """
     observation, action, reward, next_observation, terminated, _ = batch
 
     n_step_return, discount = discounted_n_step_return(
@@ -131,7 +164,7 @@ def mrq_loss(
 
     max_abs_td_error = jnp.maximum(td_error1, td_error2)
 
-    value_loss = (
+    value_loss = 0.5 * (
         huber_loss(td_error1, 1.0).mean() + huber_loss(td_error2, 1.0).mean()
     )
 
@@ -322,6 +355,7 @@ def train_mrq(
     replay_buffer: SubtrajectoryReplayBufferPER | None = None,
     policy_with_encoder_target: DeterministicPolicyWithEncoder | None = None,
     q_target: ContinuousClippedDoubleQNet | None = None,
+    reward_scales: RewardScales | None = None,
     logger: LoggerBase | None = None,
     global_step: int = 0,
     progress_bar: bool = True,
@@ -334,7 +368,9 @@ def train_mrq(
     nnx.Module,
     nnx.Module,
     nnx.Optimizer,
+    RewardScales,
     SubtrajectoryReplayBufferPER,
+    int,
 ]:
     r"""Model-based Representation for Q-learning (MR.Q).
 
@@ -395,8 +431,12 @@ def train_mrq(
         Discount factor.
 
     target_delay : int, optional
-        Delayed target net updates. The target nets are updated every
-        ``target_delay`` steps.
+        Delayed target net updates. At each global step ``t`` with
+        ``(t - learning_starts) % target_delay == 0``, the target nets and
+        reward scales are updated and the encoder is trained for
+        ``target_delay`` steps before the value function and policy are
+        updated. If ``global_step`` skips such a step, e.g., because a task
+        scheduler counts its evaluation steps, these updates are skipped too.
 
     batch_size : int, optional
         Size of a batch during gradient computation.
@@ -453,6 +493,11 @@ def train_mrq(
     q_target : ContinuousClippedDoubleQNet, optional
         Target action-value function approximator for the MR.Q algorithm.
 
+    reward_scales : RewardScales, optional
+        Reward scales of the critic and its target, which are updated with the
+        target networks. If not given, both are set to the mean absolute
+        reward in ``replay_buffer``, or to 1 and 0 if it is empty.
+
     logger : LoggerBase, optional
         Experiment logger.
 
@@ -470,14 +515,11 @@ def train_mrq(
     policy_with_encoder : DeterministicPolicyWithEncoder
         Policy and encoder for the MR.Q algorithm.
 
-    policy_with_encoder : DeterministicPolicyWithEncoder
+    policy_with_encoder_target : DeterministicPolicyWithEncoder
         Target policy and encoder.
 
     encoder_optimizer : nnx.Optimizer
         Optimizer for the encoder.
-
-    policy_target : DeterministicTanhPolicy
-        Target policy for the MR.Q algorithm.
 
     policy_optimizer : nnx.Optimizer
         Optimizer for the policy.
@@ -490,6 +532,9 @@ def train_mrq(
 
     q_optimizer : nnx.Optimizer
         Optimizer for the action-value function approximator.
+
+    reward_scales : RewardScales
+        Reward scales of the critic and its target.
 
     replay_buffer : SubtrajectoryReplayBufferPER
         Episodic replay buffer for the MR.Q algorithm.
@@ -567,8 +612,6 @@ def train_mrq(
         policy_with_encoder_target,
     )
 
-    epoch = max(0, global_step - learning_starts)
-
     _update_encoder = nnx.cached_partial(
         update_model_based_encoder,
         policy_with_encoder.encoder,
@@ -596,12 +639,12 @@ def train_mrq(
         activation_weight,
     )
 
-    # Python floats, so that the update is compiled only once
-    reward_scale = 1.0
-    target_reward_scale = 0.0
-    if len(replay_buffer) > 0:
-        reward_scale = float(replay_buffer.reward_scale())
-        target_reward_scale = reward_scale
+    if reward_scales is None:
+        reward_scales = RewardScales()
+        if len(replay_buffer) > 0:
+            # Python floats, so that the update is compiled only once
+            reward_scales.reward_scale = float(replay_buffer.reward_scale())
+            reward_scales.target_reward_scale = reward_scales.reward_scale
 
     episode_idx = 0
     if logger is not None:
@@ -639,15 +682,16 @@ def train_mrq(
         )
 
         if step >= learning_starts:
-            epoch += 1
-            if epoch % target_delay == 0:
+            # every block of target_delay updates starts with the target
+            # updates and the encoder updates
+            if (step - learning_starts) % target_delay == 0:
                 hard_target_net_update(
                     policy_with_encoder, policy_with_encoder_target
                 )
                 hard_target_net_update(q, q_target)
 
-                target_reward_scale = reward_scale
-                reward_scale = float(replay_buffer.reward_scale())
+                reward_scales.target_reward_scale = reward_scales.reward_scale
+                reward_scales.reward_scale = float(replay_buffer.reward_scale())
 
                 replay_buffer.reset_max_priority()
 
@@ -661,7 +705,9 @@ def train_mrq(
                 if logger is not None:
                     log_step = step + 1
                     logger.record_stat(
-                        "reward scale", reward_scale, step=log_step
+                        "reward scale",
+                        reward_scales.reward_scale,
+                        step=log_step,
                     )
                     keys = [
                         "encoder loss",
@@ -695,8 +741,8 @@ def train_mrq(
             ) = _update_critic_and_policy(
                 next_actions,
                 batch,
-                reward_scale,
-                target_reward_scale,
+                reward_scales.reward_scale,
+                reward_scales.target_reward_scale,
             )
             replay_buffer.update_priority(
                 lap_priority(max_abs_td_error, lap_min_priority, lap_alpha)
@@ -742,6 +788,7 @@ def train_mrq(
             "q",
             "q_target",
             "q_optimizer",
+            "reward_scales",
             "replay_buffer",
             "global_step",
         ],
@@ -753,6 +800,7 @@ def train_mrq(
         q,
         q_target,
         q_optimizer,
+        reward_scales,
         replay_buffer,
         step,
     )

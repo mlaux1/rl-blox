@@ -13,6 +13,7 @@ from gymnasium.vector import SyncVectorEnv
 from numpy.testing import assert_array_equal
 
 from rl_blox.algorithm.ddqn import train_ddqn
+from rl_blox.algorithm.mrq import train_mrq
 from rl_blox.algorithm.sac import EntropyControl, create_sac_state, train_sac
 from rl_blox.blox.function_approximator.mlp import MLP
 from rl_blox.blox.multitask import (
@@ -157,6 +158,11 @@ def test_warn_if_state_not_bound_accepts_replay_buffer_from_scheduler():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         warn_if_state_not_bound(train_st, replay_buffer_passed=True)
+
+
+def test_warn_if_state_not_bound_checks_mrq_reward_scales():
+    with pytest.warns(UserWarning, match="reward_scales"):
+        warn_if_state_not_bound(partial(train_mrq))
 
 
 def test_round_robin_selector_starts_with_first_task():

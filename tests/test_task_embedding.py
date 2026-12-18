@@ -1,3 +1,4 @@
+from collections import namedtuple
 from functools import partial
 
 import gymnasium as gym
@@ -10,8 +11,9 @@ from flax import nnx
 from numpy.testing import assert_allclose, assert_array_equal
 
 from rl_blox.algorithm.ddqn import train_ddqn
-from rl_blox.algorithm.mrq import train_mrq
+from rl_blox.algorithm.mrq import RewardScales, train_mrq
 from rl_blox.algorithm.uniform_task_sampling import train_uts
+from rl_blox.blox.embedding.model_based_encoder import model_based_encoder_loss
 from rl_blox.blox.embedding.task_embedding import (
     ModelBasedMTEncoder,
     TaskEmbedding,
@@ -21,6 +23,7 @@ from rl_blox.blox.embedding.task_embedding import (
     limit_task_embedding_norm,
 )
 from rl_blox.blox.multitask import DiscreteTaskSet
+from rl_blox.blox.preprocessing import make_two_hot_bins
 from rl_blox.blox.replay_buffer import (
     MultiTaskReplayBuffer,
     ReplayBuffer,
@@ -398,6 +401,67 @@ def test_encoder_target_matches_online_after_hard_update():
         assert_array_equal(output, target_output)
 
 
+def test_encoder_latent_state_without_normalization():
+    encoder = make_encoder()
+    observations = make_observations([0, 2, 1])
+
+    zs = encoder.encode_zs(observations, normalize=False)
+
+    embedding = encoder.task_embedding.embed(observations)
+    assert_array_equal(
+        zs[:, :8],
+        encoder.zs(jnp.concatenate((observations[:, 1:], embedding), axis=-1)),
+    )
+    assert_array_equal(zs[:, 8:], embedding)
+
+
+@pytest.mark.parametrize("normalize_targets", [True, False])
+def test_encoder_dynamics_loss_compares_latent_states(normalize_targets):
+    encoder = make_encoder()
+    encoder_target = nnx.clone(encoder)
+    embeddings = encoder.task_embedding.task_embeddings[...]
+    encoder_target.task_embedding.task_embeddings[...] = -embeddings
+    task_ids = [0, 2, 1, 0]
+    observations = jnp.stack(
+        [make_observations(task_ids, seed) for seed in range(3)], axis=1
+    )
+    rng = np.random.default_rng(0)
+    Batch = namedtuple(
+        "Batch",
+        ["observation", "action", "reward", "next_observation", "terminated"],
+    )
+    batch = Batch(
+        observation=observations[:, :-1],
+        action=jnp.asarray(rng.normal(size=(4, 2, 1)), jnp.float32),
+        reward=jnp.asarray(rng.normal(size=(4, 2)), jnp.float32),
+        next_observation=observations[:, 1:],
+        terminated=jnp.zeros((4, 2)),
+    )
+
+    _, (dynamics_loss, *_) = model_based_encoder_loss(
+        encoder,
+        encoder_target,
+        make_two_hot_bins(n_bin_edges=5),
+        batch,
+        encoder_horizon=2,
+        dynamics_weight=1.0,
+        reward_weight=1.0,
+        done_weight=1.0,
+        environment_terminates=True,
+        normalize_targets=normalize_targets,
+    )
+
+    expected_loss = 0.0
+    zs = encoder.encode_zs(batch.observation[:, 0])
+    for t in range(2):
+        _, zs, _ = encoder.model_head(zs, batch.action[:, t])
+        target_zs = encoder_target.encode_zs(
+            batch.next_observation[:, t], normalize=normalize_targets
+        )
+        expected_loss += jnp.mean(jnp.square(zs[:, :8] - target_zs[:, :8]))
+    assert_allclose(dynamics_loss, expected_loss, rtol=1e-5)
+
+
 def make_mt_mrq_task_set():
     def set_gravity(env, context):
         env.unwrapped.g = context[0]
@@ -466,6 +530,7 @@ def test_mrq_with_task_embedding_under_uts():
         the_bins=state.the_bins,
         q_target=nnx.clone(state.q),
         policy_with_encoder_target=nnx.clone(state.policy_with_encoder),
+        reward_scales=RewardScales(),
         batch_size=8,
         learning_starts=100,
         target_delay=10,
@@ -488,6 +553,39 @@ def test_mrq_with_task_embedding_under_uts():
     embeddings = encoder.task_embedding.task_embeddings[...]
     assert np.all(np.any(embeddings != initial_embedding, 1))
     assert np.all(embedding_norms(encoder.task_embedding) <= 1.0 + 1e-6)
+
+
+def test_mt_mrq_without_normalized_targets():
+    env = make_mt_mrq_task_set().get_task(1)
+    state = make_mt_mrq_state(env)
+    encoder = state.policy_with_encoder.encoder
+    initial_params = [
+        np.array(p) for p in jax.tree.leaves(nnx.state(encoder, nnx.Param))
+    ]
+
+    train_mrq(
+        env,
+        state.policy_with_encoder,
+        state.encoder_optimizer,
+        state.policy_optimizer,
+        state.q,
+        state.q_optimizer,
+        state.the_bins,
+        seed=0,
+        total_timesteps=30,
+        target_delay=5,
+        batch_size=8,
+        learning_starts=20,
+        normalize_targets=False,
+        progress_bar=False,
+    )
+
+    params = jax.tree.leaves(nnx.state(encoder, nnx.Param))
+    assert all(np.all(np.isfinite(p)) for p in params)
+    assert not all(
+        np.array_equal(p, initial_p)
+        for p, initial_p in zip(params, initial_params, strict=True)
+    )
 
 
 @pytest.mark.parametrize(

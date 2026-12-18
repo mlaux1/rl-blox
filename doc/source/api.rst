@@ -86,6 +86,7 @@ Data Blox
 
    sac.EntropyCoefficient
    sac.EntropyControl
+   mrq.RewardScales
    pets.PETSMPCConfig
    pets.PETSMPCState
 
