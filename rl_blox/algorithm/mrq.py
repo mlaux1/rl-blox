@@ -39,6 +39,11 @@ class RewardScales:
     same instance to every call of :func:`train_mrq` to keep them across
     calls.
 
+    A new instance has the scales of an empty replay buffer, 1 and 0. With a
+    target reward scale of 0, the critic's targets have no bootstrap term. If
+    the replay buffer already holds transitions, set both scales to its
+    reward scale, as :func:`train_mrq` does when it gets no reward scales.
+
     Parameters
     ----------
     reward_scale : float, optional
@@ -363,7 +368,9 @@ def train_mrq(
     nnx.Module,
     nnx.Module,
     nnx.Optimizer,
+    RewardScales,
     SubtrajectoryReplayBufferPER,
+    int,
 ]:
     r"""Model-based Representation for Q-learning (MR.Q).
 
@@ -424,10 +431,12 @@ def train_mrq(
         Discount factor.
 
     target_delay : int, optional
-        Delayed target net updates. Every ``target_delay`` updates, starting
-        with the first, the target nets and reward scales are updated and the
-        encoder is trained for ``target_delay`` steps before the value
-        function and policy are updated.
+        Delayed target net updates. At each global step ``t`` with
+        ``(t - learning_starts) % target_delay == 0``, the target nets and
+        reward scales are updated and the encoder is trained for
+        ``target_delay`` steps before the value function and policy are
+        updated. If ``global_step`` skips such a step, e.g., because a task
+        scheduler counts its evaluation steps, these updates are skipped too.
 
     batch_size : int, optional
         Size of a batch during gradient computation.
@@ -506,14 +515,11 @@ def train_mrq(
     policy_with_encoder : DeterministicPolicyWithEncoder
         Policy and encoder for the MR.Q algorithm.
 
-    policy_with_encoder : DeterministicPolicyWithEncoder
+    policy_with_encoder_target : DeterministicPolicyWithEncoder
         Target policy and encoder.
 
     encoder_optimizer : nnx.Optimizer
         Optimizer for the encoder.
-
-    policy_target : DeterministicTanhPolicy
-        Target policy for the MR.Q algorithm.
 
     policy_optimizer : nnx.Optimizer
         Optimizer for the policy.
