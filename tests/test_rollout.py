@@ -7,7 +7,9 @@ from rl_blox.blox.rollout import (
     RecordSuccess,
     RecordTransitions,
     Transitions,
+    next_observation_before_reset,
     pad_transitions,
+    require_same_step_autoreset,
 )
 
 
@@ -109,3 +111,35 @@ def test_pad_transitions_pads_to_next_power_of_two():
 def test_pad_transitions_rejects_too_small_size():
     with pytest.raises(ValueError, match="smaller than the number of steps"):
         pad_transitions(make_transitions(5), size=4)
+
+
+def test_require_same_step_autoreset():
+    def make_envs(autoreset_mode):
+        return gym.make_vec(
+            "Pendulum-v1",
+            num_envs=2,
+            vectorization_mode="sync",
+            vector_kwargs={"autoreset_mode": autoreset_mode},
+        )
+
+    require_same_step_autoreset(make_envs(gym.vector.AutoresetMode.SAME_STEP))
+    with pytest.raises(ValueError, match="SAME_STEP"):
+        require_same_step_autoreset(
+            make_envs(gym.vector.AutoresetMode.NEXT_STEP)
+        )
+
+
+def test_next_observation_before_reset():
+    next_observation = np.zeros((3, 2))
+    info = {
+        "final_obs": np.array([None, np.ones(2), None], dtype=object),
+        "_final_obs": np.array([False, True, False]),
+    }
+
+    result = next_observation_before_reset(next_observation, info)
+
+    assert_array_equal(result, [[0.0, 0.0], [1.0, 1.0], [0.0, 0.0]])
+    assert_array_equal(next_observation, np.zeros((3, 2)))
+    assert next_observation_before_reset(next_observation, {}) is (
+        next_observation
+    )

@@ -19,6 +19,68 @@ steps as first dimension. At the end of an episode, ``next_observation`` is
 the last observation of the episode, not the observation after a reset."""
 
 
+def require_same_step_autoreset(envs: gym.vector.VectorEnv):
+    """Require the SAME_STEP autoreset mode of a vector environment.
+
+    In the default NEXT_STEP mode, the step after the end of an episode only
+    resets the sub-environment: it ignores the action and returns the reward
+    0. In the SAME_STEP mode, every step is a transition of an episode.
+
+    Parameters
+    ----------
+    envs : gym.vector.VectorEnv
+        Vector environment.
+
+    Raises
+    ------
+    ValueError
+        If the vector environment doesn't use the SAME_STEP autoreset mode.
+    """
+    if (
+        envs.metadata.get("autoreset_mode")
+        != gym.vector.AutoresetMode.SAME_STEP
+    ):
+        raise ValueError(
+            "The vector environment has to use the SAME_STEP autoreset mode, "
+            "e.g., gym.make_vec(..., vector_kwargs={'autoreset_mode': "
+            "gym.vector.AutoresetMode.SAME_STEP})."
+        )
+
+
+def next_observation_before_reset(
+    next_observation: np.ndarray, info: dict
+) -> np.ndarray:
+    """Next observations of a vector environment before its autoresets.
+
+    With the SAME_STEP autoreset mode, ``step`` returns the first observation
+    of a new episode for sub-environments whose episode ended. Their last
+    observation is in ``info["final_obs"]``.
+
+    Parameters
+    ----------
+    next_observation : array, shape (n_envs, ...)
+        Observations returned by ``step``.
+
+    info : dict
+        Info returned by ``step``.
+
+    Returns
+    -------
+    next_observation : array, shape (n_envs, ...)
+        Observations after the step, with the last observation of each
+        episode that ended.
+    """
+    if "final_obs" not in info:
+        return next_observation
+    mask = np.asarray(info["_final_obs"])
+    if not mask.any():
+        return next_observation
+    next_observation = np.array(next_observation, copy=True)
+    for i in np.flatnonzero(mask):
+        next_observation[i] = info["final_obs"][i]
+    return next_observation
+
+
 class RecordTransitions(gym.Wrapper):
     """Record all transitions of an environment.
 

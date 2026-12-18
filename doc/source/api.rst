@@ -146,6 +146,8 @@ Functional Blox
    return_estimates.discounted_n_step_return
    gae.compute_gae
    rollout.pad_transitions
+   rollout.next_observation_before_reset
+   rollout.require_same_step_autoreset
    state_value.critic_values
    state_value.greedy_value
    state_value.policy_value

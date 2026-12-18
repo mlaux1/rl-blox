@@ -13,6 +13,10 @@ from ..blox.function_approximator.policy_head import StochasticPolicyBase
 from ..blox.gae import compute_gae
 from ..blox.losses import stochastic_policy_gradient_pseudo_loss
 from ..blox.replay_buffer import ReplayBuffer
+from ..blox.rollout import (
+    next_observation_before_reset,
+    require_same_step_autoreset,
+)
 from ..blox.state_value import critic_values
 from ..logging.logger import LoggerBase
 from .reinforce import train_value_function
@@ -33,7 +37,7 @@ def collect_trajectories(
     Parameters
     ----------
     envs : gym.vector.VectorEnv
-        Vectorized environment.
+        Vectorized environment with the SAME_STEP autoreset mode.
     policy : StochasticPolicyBase
         Policy used for sampling actions.
     key : jnp.ndarray
@@ -52,11 +56,12 @@ def collect_trajectories(
     Returns
     -------
     rollout_buffer : ReplayBuffer
-        The replay buffer containing the batch of data.
-        Keys: 'obs', 'actions', 'rewards', 'terminations', 'truncations'.
+        The replay buffer containing the batch of data. Keys: 'obs',
+        'actions', 'rewards', 'next_obs', 'terminations', 'truncations'.
+        At the end of an episode, 'next_obs' is its last observation, not the
+        first observation of the next episode.
     last_observation : jnp.ndarray
-        The final observation after the rollout, used for bootstrapping value
-        estimates.
+        The observation after the rollout, to continue from.
     global_step : int
         The updated global step count.
     episodic_returns : list[float]
@@ -67,8 +72,15 @@ def collect_trajectories(
 
     rollout_buffer = ReplayBuffer(
         buffer_size=steps_per_update,
-        keys=["obs", "actions", "rewards", "terminations", "truncations"],
-        dtypes=[float, float, float, int, int],
+        keys=[
+            "obs",
+            "actions",
+            "rewards",
+            "next_obs",
+            "terminations",
+            "truncations",
+        ],
+        dtypes=[float, float, float, float, int, int],
     )
 
     obs = last_observation
@@ -97,6 +109,7 @@ def collect_trajectories(
             obs=obs,
             actions=action,
             rewards=reward,
+            next_obs=next_observation_before_reset(next_obs, infos),
             terminations=terminated,
             truncations=truncated,
         )
@@ -129,8 +142,9 @@ def train_a2c(
 
     Parameters
     ----------
-    env : gym.vector.VectorEnv
-        The vectorized environment.
+    envs : gym.vector.VectorEnv
+        The vectorized environment. It has to use the SAME_STEP autoreset
+        mode.
 
     policy : nnx.Module
         Probabilistic policy network. Maps observations to probability
@@ -190,7 +204,14 @@ def train_a2c(
 
     value_function_optimizer : nnx.Optimizer
         Optimizer for value function.
+
+    Raises
+    ------
+    ValueError
+        If the vectorized environment doesn't use the SAME_STEP autoreset
+        mode.
     """
+    require_same_step_autoreset(envs)
 
     key = jax.random.key(seed)
 
@@ -232,7 +253,6 @@ def train_a2c(
         observations, actions, advantages, returns = prepare_a2c_batch(
             rollout_buffer,
             value_function,
-            last_obs,
             envs.single_action_space,
             gamma,
             gae_lambda,
@@ -297,13 +317,15 @@ def train_a2c(
 def prepare_a2c_batch(
     rollout_buffer: ReplayBuffer,
     value_function: nnx.Module,
-    last_observation: jnp.ndarray,
     action_space: gym.spaces.Space,
     gamma: float,
     lmbda: float,
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     """
     Computes GAE for vectorized data and flattens dimensions.
+
+    The values of the next observations bootstrap the advantages of
+    truncated episodes and of the last step.
 
     Parameters
     ----------
@@ -312,8 +334,6 @@ def prepare_a2c_batch(
     value_function : nnx.Module
         The critic network to estimate values. It maps observations to values
         of shape (n_samples, 1).
-    last_observation : jnp.ndarray
-        The observation at the end of the batch used for bootstrapping.
     action_space : gym.spaces.Space
         The action space.
     gamma : float
@@ -335,6 +355,7 @@ def prepare_a2c_batch(
     obs = jnp.asarray(rollout_buffer.buffer["obs"])
     actions = jnp.asarray(rollout_buffer.buffer["actions"])
     rewards = jnp.asarray(rollout_buffer.buffer["rewards"])
+    next_obs = jnp.asarray(rollout_buffer.buffer["next_obs"])
     terminations = jnp.asarray(rollout_buffer.buffer["terminations"])
     truncations = jnp.asarray(rollout_buffer.buffer["truncations"])
 
@@ -343,17 +364,15 @@ def prepare_a2c_batch(
     flat_obs = obs.reshape(-1, *obs.shape[2:])
 
     values = critic_values(value_function, flat_obs).reshape(T, N)
-
-    next_values_bootstrap = critic_values(value_function, last_observation)
-    bootstrap_expanded = jnp.expand_dims(next_values_bootstrap, 0)
-
-    all_next_values = jnp.concatenate([values[1:], bootstrap_expanded], axis=0)
+    next_values = critic_values(
+        value_function, next_obs.reshape(-1, *next_obs.shape[2:])
+    ).reshape(T, N)
 
     def get_gae_for_env(rewards, vals, next_val, terms, truncs):
         return compute_gae(rewards, vals, next_val, terms, truncs, gamma, lmbda)
 
     gae_result = jax.vmap(get_gae_for_env, in_axes=(1, 1, 1, 1, 1))(
-        rewards, values, all_next_values, terminations, truncations
+        rewards, values, next_values, terminations, truncations
     )
 
     advantages = gae_result.advantages.T

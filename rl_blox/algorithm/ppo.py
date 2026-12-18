@@ -11,30 +11,12 @@ from tqdm.rich import trange
 
 from ..blox.function_approximator.policy_head import StochasticPolicyBase
 from ..blox.gae import compute_gae
+from ..blox.rollout import (
+    next_observation_before_reset,
+    require_same_step_autoreset,
+)
 from ..blox.state_value import critic_values
 from ..logging.logger import LoggerBase
-
-
-def _final_observation(next_obs, info: dict):
-    """Next observations with the final observation of finished episodes.
-
-    With the ``SAME_STEP`` autoreset mode, ``next_obs`` contains the first
-    observation of a new episode for environments that finished an episode.
-    Their final observation is in ``info["final_obs"]``.
-    """
-    if "final_obs" not in info:
-        return next_obs
-    mask = np.asarray(info["_final_obs"])
-    if not mask.any():
-        return next_obs
-    final_obs = info["final_obs"]
-    if isinstance(final_obs, np.ndarray) and final_obs.dtype == object:
-        true_next_obs = np.array(next_obs, copy=True)
-        for i in np.flatnonzero(mask):
-            true_next_obs[i] = final_obs[i]
-        return jnp.asarray(true_next_obs)
-    mask = jnp.asarray(mask).reshape((-1,) + (1,) * (jnp.ndim(next_obs) - 1))
-    return jnp.where(mask, final_obs, next_obs)
 
 
 def collect_trajectories(
@@ -142,7 +124,9 @@ def collect_trajectories(
 
         # bootstrap from the final observation, not from the first
         # observation of the next episode (SAME_STEP autoreset)
-        next_value = critic_values(critic, _final_observation(next_obs, info))
+        next_value = critic_values(
+            critic, next_observation_before_reset(next_obs, info)
+        )
         terminated_arr.append(terminated)
         truncated_arr.append(truncated)
         next_values.append(next_value)
@@ -431,7 +415,8 @@ def train_ppo(
     Parameters
     ----------
     envs : gym.vector.VectorEnv
-        The vectorized training environment.
+        The vectorized training environment. It has to use the SAME_STEP
+        autoreset mode.
     actor : StochasticPolicyBase
         The actor network.
     critic : nnx.Module
@@ -482,16 +467,17 @@ def train_ppo(
         Updated actor optimizer.
     optimizer_critic : nnx.Optimizer
         Updated critic optimizer.
+
+    Raises
+    ------
+    ValueError
+        If the vectorized environment doesn't use the SAME_STEP autoreset
+        mode.
     """
+    require_same_step_autoreset(envs)
     key = jax.random.key(seed)
     last_observation, _ = envs.reset(seed=seed)
     envs = gym.wrappers.vector.RecordEpisodeStatistics(envs)
-    assert (
-        envs.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
-    ), (
-        "Vectorized Env has to be instantiated with the SAME_STEP autoreset "
-        "mode."
-    )
 
     if logger is not None:
         logger.start_new_episode()
