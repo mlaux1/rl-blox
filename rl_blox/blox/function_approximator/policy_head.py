@@ -190,8 +190,8 @@ class GaussianTanhPolicy(StochasticPolicyBase):
     def _squash(self) -> tfb.Bijector:
         return tfb.Chain(
             [
-                tfb.Shift(self.action_bias.value),
-                tfb.Scale(self.action_scale.value),
+                tfb.Shift(self.action_bias[...]),
+                tfb.Scale(self.action_scale[...]),
                 tfb.Tanh(),
             ]
         )
@@ -222,7 +222,7 @@ class GaussianTanhPolicy(StochasticPolicyBase):
         inverse of tanh.
         """
         mean, std = self._mean_and_std(observation)
-        y = (action - self.action_bias.value) / self.action_scale.value
+        y = (action - self.action_bias[...]) / self.action_scale[...]
         eps = jnp.finfo(y.dtype).eps
         u = jnp.arctanh(jnp.clip(y, -1.0 + eps, 1.0 - eps))
         gaussian = dist.MultivariateNormalDiag(loc=mean, scale_diag=std)

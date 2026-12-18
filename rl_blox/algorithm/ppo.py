@@ -221,6 +221,23 @@ def ppo_loss(
     return loss
 
 
+def _check_minibatches(
+    n_samples: int, n_minibatches: int, normalize_advantages: bool
+):
+    """Raise a ValueError if the samples can't be split into minibatches."""
+    if n_minibatches < 1 or n_samples % n_minibatches != 0:
+        raise ValueError(
+            f"n_minibatches={n_minibatches} has to be a positive divisor of "
+            f"the number of samples {n_samples}."
+        )
+    if normalize_advantages and n_samples // n_minibatches < 2:
+        raise ValueError(
+            "Normalizing the advantages of a minibatch needs at least 2 "
+            f"samples, but n_minibatches={n_minibatches} splits {n_samples} "
+            "samples into minibatches of 1."
+        )
+
+
 def _minibatch_indices(
     key: jnp.ndarray, n_samples: int, epochs: int, n_minibatches: int
 ) -> jnp.ndarray:
@@ -229,11 +246,6 @@ def _minibatch_indices(
     Each epoch is a new permutation of all samples. The rows of the epochs
     follow each other.
     """
-    if n_samples % n_minibatches != 0:
-        raise ValueError(
-            f"n_minibatches={n_minibatches} does not divide the number of "
-            f"samples {n_samples}."
-        )
     permutations = jax.vmap(lambda k: jax.random.permutation(k, n_samples))(
         jax.random.split(key, epochs)
     )
@@ -309,6 +321,8 @@ def update_ppo(
         Number of passes over the samples.
     n_minibatches : int, optional
         Number of minibatches per epoch. It has to divide n_steps * n_envs.
+        With ``normalize_advantages``, each minibatch needs at least 2
+        samples.
     gamma : float, optional
         Discount factor.
     gae_lambda : float, optional
@@ -327,8 +341,16 @@ def update_ppo(
     -------
     loss_val : jnp.ndarray
         Loss of the last minibatch before its update.
+
+    Raises
+    ------
+    ValueError
+        If ``n_minibatches`` isn't a positive divisor of n_steps * n_envs,
+        or if a minibatch would have fewer than 2 samples with
+        ``normalize_advantages``.
     """
     n_steps, n_envs = reward.shape
+    _check_minibatches(n_steps * n_envs, n_minibatches, normalize_advantages)
     observation = observation.reshape(n_steps * n_envs, *observation.shape[2:])
     action = action.reshape(n_steps * n_envs, *action.shape[2:])
     value = critic_values(critic, observation).reshape(n_steps, n_envs)
@@ -435,7 +457,8 @@ def train_ppo(
         environments are the samples of an iteration.
     n_minibatches : int, optional
         Number of minibatches per epoch. It has to divide
-        batch_size * n_envs.
+        batch_size * n_envs. With ``normalize_advantages``, each minibatch
+        needs at least 2 samples.
     gamma : float, optional
         Discount factor.
     gae_lambda : float, optional
@@ -472,11 +495,23 @@ def train_ppo(
     ------
     ValueError
         If the vectorized environment doesn't use the SAME_STEP autoreset
-        mode.
+        mode, if ``n_minibatches`` isn't a positive divisor of
+        batch_size * n_envs, or if a minibatch would have fewer than 2
+        samples with ``normalize_advantages``.
+    NotImplementedError
+        If ``entropy_weight`` is not 0 and the actor has no closed-form
+        entropy, e.g.,
+        :class:`~.blox.function_approximator.policy_head.GaussianTanhPolicy`.
     """
     require_same_step_autoreset(envs)
+    _check_minibatches(
+        batch_size * envs.num_envs, n_minibatches, normalize_advantages
+    )
     key = jax.random.key(seed)
     last_observation, _ = envs.reset(seed=seed)
+    if entropy_weight != 0.0:
+        # fails before the first rollout if the actor has no entropy
+        actor.entropy(jnp.asarray(last_observation))
     envs = gym.wrappers.vector.RecordEpisodeStatistics(envs)
 
     if logger is not None:

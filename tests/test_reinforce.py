@@ -120,6 +120,20 @@ def test_create_policy_gradient_continuous_state_state_independent_std(
     assert state.policy.net.log_std[0] != 0.0
 
 
+def test_create_policy_gradient_continuous_state_positional_arguments(
+    inverted_pendulum_env,
+):
+    state = create_policy_gradient_continuous_state(
+        inverted_pendulum_env, True, [16, 8]
+    )
+
+    assert not state.policy.net.state_independent_std
+    assert [layer.out_features for layer in state.policy.net.hidden_layers] == [
+        16,
+        8,
+    ]
+
+
 def test_discounted_reward_to_go():
     assert_array_equal(
         discounted_reward_to_go([1.0, 2.0, 3.0], 0.9), [5.23, 4.7, 3.0]

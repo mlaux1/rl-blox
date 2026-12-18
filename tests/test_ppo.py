@@ -292,11 +292,65 @@ def test_update_ppo_updates_once_per_minibatch():
     assert optimizer_critic.step[...] == 8
 
 
-def test_update_ppo_requires_minibatches_of_equal_size():
+@pytest.mark.parametrize("n_minibatches", [3, 0, -2])
+def test_update_ppo_requires_minibatches_of_equal_size(n_minibatches):
     inputs = make_update_ppo_inputs(n_steps=8, n_envs=2, terminated=False)
 
-    with pytest.raises(ValueError, match="n_minibatches=3"):
-        update_ppo(*inputs, jax.random.key(0), n_minibatches=3)
+    with pytest.raises(ValueError, match=f"n_minibatches={n_minibatches}"):
+        update_ppo(*inputs, jax.random.key(0), n_minibatches=n_minibatches)
+
+
+def test_update_ppo_normalizes_advantages_of_at_least_two_samples():
+    inputs = make_update_ppo_inputs(n_steps=8, n_envs=2, terminated=False)
+
+    update_ppo(
+        *inputs,
+        jax.random.key(0),
+        n_minibatches=16,
+        normalize_advantages=False,
+    )
+    with pytest.raises(ValueError, match="at least 2 samples"):
+        update_ppo(*inputs, jax.random.key(0), n_minibatches=16)
+
+
+@pytest.mark.parametrize(
+    "kwargs, error",
+    [
+        ({"n_minibatches": 0}, ValueError),
+        ({"n_minibatches": 3}, ValueError),
+        ({"n_minibatches": 16}, ValueError),
+        ({"entropy_weight": 0.01}, NotImplementedError),
+    ],
+)
+def test_train_ppo_checks_arguments_before_the_first_rollout(kwargs, error):
+    envs = gym.make_vec(
+        "Pendulum-v1",
+        num_envs=2,
+        vectorization_mode="sync",
+        vector_kwargs={"autoreset_mode": gym.vector.AutoresetMode.SAME_STEP},
+    )
+
+    def step(actions):
+        raise AssertionError("train_ppo started a rollout")
+
+    envs.step = step
+    net = GaussianMLP(True, 3, 1, [8], "relu", nnx.Rngs(0))
+    actor = GaussianTanhPolicy(net, envs.single_action_space)
+    critic = MLP(3, 1, [8], "relu", nnx.Rngs(1))
+
+    with pytest.raises(error):
+        train_ppo(
+            envs,
+            actor,
+            critic,
+            nnx.Optimizer(actor, optax.adam(1e-3), wrt=nnx.Param),
+            nnx.Optimizer(critic, optax.adam(1e-3), wrt=nnx.Param),
+            iterations=1,
+            batch_size=8,
+            progress_bar=False,
+            **kwargs,
+        )
+    envs.close()
 
 
 @pytest.mark.parametrize("normalize_advantages", [False, True])

@@ -310,7 +310,6 @@ def reinforce_gradient(
 def create_policy_gradient_continuous_state(
     env: gym.Env,
     policy_shared_head: bool = True,
-    policy_state_independent_std: bool = False,
     policy_hidden_nodes: list[int] | tuple[int] = (32,),
     policy_activation: str = "swish",
     policy_learning_rate: float = 1e-4,
@@ -319,6 +318,7 @@ def create_policy_gradient_continuous_state(
     value_network_learning_rate: float = 1e-2,
     value_network_optimizer: Callable = optax.adamw,
     seed: int = 0,
+    policy_state_independent_std: bool = False,
 ):
     """Create a Gaussian policy and a value function for continuous actions.
 
@@ -331,10 +331,6 @@ def create_policy_gradient_continuous_state(
     policy_shared_head : bool, default=True
         The mean and the log variance share the last layer of the policy
         network. Ignored if ``policy_state_independent_std`` is set.
-
-    policy_state_independent_std : bool, default=False
-        The policy network predicts only the mean, and the log standard
-        deviation is a learned parameter that doesn't depend on the state.
 
     policy_hidden_nodes : list or tuple of int, default=(32,)
         Numbers of hidden nodes of the policy network.
@@ -359,6 +355,10 @@ def create_policy_gradient_continuous_state(
 
     seed : int, default=0
         Seed for the initialization of the networks.
+
+    policy_state_independent_std : bool, default=False
+        The policy network predicts only the mean, and the log standard
+        deviation is a learned parameter that doesn't depend on the state.
 
     Returns
     -------
