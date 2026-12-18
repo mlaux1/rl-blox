@@ -35,7 +35,10 @@ def make_env():
     return gym.make(env_name)
 
 
-envs = gym.vector.SyncVectorEnv([make_env for _ in range(num_envs)])
+envs = gym.vector.SyncVectorEnv(
+    [make_env for _ in range(num_envs)],
+    autoreset_mode=gym.vector.AutoresetMode.SAME_STEP,
+)
 envs = gym.wrappers.vector.RecordEpisodeStatistics(envs)
 
 logger = LoggerList([StandardLogger(verbose=2), AIMLogger()])

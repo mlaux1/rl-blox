@@ -1,6 +1,6 @@
 import gymnasium as gym
-import jax
 import jax.numpy as jnp
+import tensorflow_probability.substrates.jax.bijectors as tfb
 import tensorflow_probability.substrates.jax.distributions as dist
 from flax import nnx
 
@@ -115,26 +115,30 @@ class StochasticPolicyBase(nnx.Module):
 
         Returns
         -------
-        entropy : array
+        entropy : array, shape (n_samples,)
             Entropy of policy for given observations.
         """
         raise NotImplementedError("Subclasses must implement entropy method.")
 
 
 class GaussianTanhPolicy(StochasticPolicyBase):
-    r"""Gaussian policy with tanh scaling for continuous action spaces.
+    r"""Gaussian policy with tanh squashing for continuous action spaces.
 
-    The gaussian policy maps observations to mean and log variance of an
-    action, hence, represents the distribution :math:`\pi(a|o)`.
-
-    The output of the underlying function approximator is scaled with tanh
-    to [-1, 1] and then scaled to [action_space.low, action_space.high].
+    The policy samples :math:`u` from a Gaussian distribution, whose mean and
+    log variance the underlying function approximator predicts, and squashes
+    it to the action :math:`a = \tanh(u) \cdot s + b`, where the scale
+    :math:`s` and the offset :math:`b` map [-1, 1] to
+    [action_space.low, action_space.high]. All methods use this distribution.
+    Log probabilities include the change of variables of the squashing.
 
     Parameters
     ----------
-    net : nnx.Module
-        Gaussian neural network that maps observations to unscaled mean and log
-        variance.
+    policy_net : nnx.Module
+        Gaussian neural network that maps observations to the mean and log
+        variance of :math:`u`.
+
+    action_space : gym.spaces.Box
+        Bounded action space.
     """
 
     net: nnx.Module
@@ -158,56 +162,113 @@ class GaussianTanhPolicy(StochasticPolicyBase):
     def __call__(
         self, observation: jnp.ndarray
     ) -> tuple[jnp.ndarray, jnp.ndarray]:
-        y, log_var = self.net(observation)
-        mean = nnx.tanh(y) * jnp.broadcast_to(
-            self.action_scale.value, y.shape
-        ) + jnp.broadcast_to(self.action_bias.value, y.shape)
-        log_std = jnp.clip(0.5 * log_var, -20.0, 2.0)
-        std = jnp.exp(log_std)
+        """Compute the squashed mean and the standard deviation of :math:`u`.
+
+        Parameters
+        ----------
+        observation : array
+            Observation.
+
+        Returns
+        -------
+        action : array
+            Squashed mean of :math:`u`, the deterministic action.
+
+        std : array
+            Standard deviation of :math:`u`.
+        """
+        mean, std = self._mean_and_std(observation)
+        return self._squash().forward(mean), std
+
+    def _mean_and_std(
+        self, observation: jnp.ndarray
+    ) -> tuple[jnp.ndarray, jnp.ndarray]:
+        mean, log_var = self.net(observation)
+        std = jnp.exp(jnp.clip(0.5 * log_var, -20.0, 2.0))
         return mean, std
+
+    def _squash(self) -> tfb.Bijector:
+        return tfb.Chain(
+            [
+                tfb.Shift(self.action_bias[...]),
+                tfb.Scale(self.action_scale[...]),
+                tfb.Tanh(),
+            ]
+        )
+
+    def _distribution(
+        self, observation: jnp.ndarray
+    ) -> dist.TransformedDistribution:
+        mean, std = self._mean_and_std(observation)
+        return dist.TransformedDistribution(
+            dist.MultivariateNormalDiag(loc=mean, scale_diag=std),
+            self._squash(),
+        )
 
     @nnx.jit
     def sample(self, observation: jnp.ndarray, key: jnp.ndarray) -> jnp.ndarray:
-        """Sample action from Gaussian distribution."""
-        mean, std = self(observation)
-        return jax.random.normal(key, mean.shape) * std + mean
+        """Sample action from the squashed Gaussian distribution."""
+        return self._distribution(observation).sample(seed=key)
 
     def log_probability(
         self,
         observation: jnp.ndarray,
         action: jnp.ndarray,
     ) -> jnp.ndarray:
-        """Compute log probability of action given observation."""
-        mean, std = self(observation)
-        # same as
-        # -jnp.log(std)
-        # - 0.5 * jnp.log(2.0 * jnp.pi)
-        # - 0.5 * ((action - mean) / std) ** 2
-        return dist.MultivariateNormalDiag(loc=mean, scale_diag=std).log_prob(
-            action
+        """Compute log probability of action given observation.
+
+        The log probability at the bounds is minus infinity. To keep it finite,
+        actions are clipped to the open interval between the bounds before the
+        inverse of tanh.
+        """
+        mean, std = self._mean_and_std(observation)
+        y = (action - self.action_bias[...]) / self.action_scale[...]
+        eps = jnp.finfo(y.dtype).eps
+        u = jnp.arctanh(jnp.clip(y, -1.0 + eps, 1.0 - eps))
+        gaussian = dist.MultivariateNormalDiag(loc=mean, scale_diag=std)
+        return gaussian.log_prob(u) - self._squash().forward_log_det_jacobian(
+            u, event_ndims=1
         )
 
-    def sample_and_log_prob(self, observation: jnp.ndarray, key: jnp.ndarray):
-        mean, log_var = self.net(observation)
-        log_std = jnp.clip(0.5 * log_var, -20.0, 2.0)
-        std = jnp.exp(log_std)
+    def sample_and_log_prob(
+        self, observation: jnp.ndarray, key: jnp.ndarray
+    ) -> tuple[jnp.ndarray, jnp.ndarray]:
+        """Sample action and compute its log probability.
 
-        eps = jax.random.normal(key, mean.shape)
-        u = mean + std * eps
-        tanh_u = nnx.tanh(u)
-        action = tanh_u * self.action_scale.value + self.action_bias.value
+        The log probability is computed from :math:`u` and not from the
+        action, so it stays accurate when tanh saturates.
 
-        log_prob = dist.Normal(mean, std).log_prob(u).sum(-1)
-        log_prob -= jnp.sum(
-            jnp.log(self.action_scale.value * (1 - tanh_u**2) + 1e-6), axis=-1
+        Parameters
+        ----------
+        observation : array
+            Observation.
+
+        key : array
+            Pseudo random number generator key for sampling.
+
+        Returns
+        -------
+        action : array
+            Sampled action.
+
+        log_prob : array
+            Log probability of the sampled action given observation.
+        """
+        return self._distribution(observation).experimental_sample_and_log_prob(
+            seed=key
         )
-
-        return action, log_prob
 
     def entropy(self, observations: jnp.ndarray) -> jnp.ndarray:
-        """Compute entropy of policy for given observation."""
-        mean, std = self(observations)
-        return dist.Normal(loc=mean, scale=std).entropy()
+        """Not implemented, because the entropy has no closed form.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
+        raise NotImplementedError(
+            "The entropy of a tanh-squashed Gaussian has no closed form."
+        )
 
 
 class GaussianPolicy(StochasticPolicyBase):
@@ -264,10 +325,10 @@ class GaussianPolicy(StochasticPolicyBase):
 
     def entropy(self, observations: jnp.ndarray) -> jnp.ndarray:
         """Compute entropy of policy for given observation."""
-        mean, log_var = self(observations)
+        mean, log_var = self.net(observations)
         log_std = jnp.clip(0.5 * log_var, -20.0, 2.0)
         std = jnp.exp(log_std)
-        return dist.Normal(loc=mean, scale=std).entropy()
+        return dist.MultivariateNormalDiag(loc=mean, scale_diag=std).entropy()
 
 
 class SoftmaxPolicy(StochasticPolicyBase):

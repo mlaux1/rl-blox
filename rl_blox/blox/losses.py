@@ -9,6 +9,7 @@ from .function_approximator.policy_head import (
     GaussianTanhPolicy,
     StochasticPolicyBase,
 )
+from .state_value import critic_values
 
 
 def masked_mse_loss(
@@ -168,14 +169,15 @@ def mse_value_loss(
         Target values, obtained, e.g., through Monte Carlo sampling.
 
     v : nnx.Module
-        Value function that maps observations to expected returns.
+        Value function that maps observations to expected returns of shape
+        (n_samples, 1).
 
     Returns
     -------
     loss : float
         Value function loss.
     """
-    values = v(observations).squeeze()  # squeeze Nx1-D -> N-D
+    values = critic_values(v, observations)
     chex.assert_equal_shape((values, v_target_values))
     return optax.l2_loss(predictions=values, targets=v_target_values).mean()
 

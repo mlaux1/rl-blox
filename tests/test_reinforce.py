@@ -1,10 +1,13 @@
 import jax
+import jax.numpy as jnp
+import pytest
 from flax import nnx
 from numpy.testing import assert_array_equal
 
 from rl_blox.algorithm.reinforce import (
     create_policy_gradient_continuous_state,
     discounted_reward_to_go,
+    reinforce_gradient,
     sample_trajectories,
     train_reinforce,
 )
@@ -36,6 +39,21 @@ def test_reinforce(inverted_pendulum_env):
         seed=42,
         total_timesteps=10,
     )
+
+
+def test_reinforce_baseline_requires_one_value_per_sample():
+    policy = SoftmaxPolicy(MLP(3, 2, [8], "relu", nnx.Rngs(0)))
+    value_function = MLP(3, 1, [8], "relu", nnx.Rngs(1))
+    observations = jax.random.normal(jax.random.key(0), (4, 3))
+
+    with pytest.raises(AssertionError, match="shape"):
+        reinforce_gradient(
+            policy,
+            lambda o: value_function(o)[:, 0],
+            observations,
+            jnp.array([0, 1, 1, 0]),
+            jnp.ones(4),
+        )
 
 
 def test_data_collection_discrete(cart_pole_env):
@@ -81,6 +99,39 @@ def test_data_collection_continuous(inverted_pendulum_env):
     assert len(dataset) >= total_steps
     # regression test:
     assert dataset.average_return() == 5.8
+
+
+def test_create_policy_gradient_continuous_state_state_independent_std(
+    inverted_pendulum_env,
+):
+    state = create_policy_gradient_continuous_state(
+        inverted_pendulum_env, policy_state_independent_std=True, seed=0
+    )
+    observations = jax.random.normal(jax.random.key(0), (5, 4))
+    actions = jax.random.normal(jax.random.key(1), (5, 1))
+
+    assert state.policy.net.state_independent_std
+    _, log_var = state.policy.net(observations)
+    assert_array_equal(log_var, jnp.zeros((5, 1)))
+    grads = nnx.grad(
+        lambda p: -p.log_probability(observations, actions).mean()
+    )(state.policy)
+    state.policy_optimizer.update(state.policy, grads)
+    assert state.policy.net.log_std[0] != 0.0
+
+
+def test_create_policy_gradient_continuous_state_positional_arguments(
+    inverted_pendulum_env,
+):
+    state = create_policy_gradient_continuous_state(
+        inverted_pendulum_env, True, [16, 8]
+    )
+
+    assert not state.policy.net.state_independent_std
+    assert [layer.out_features for layer in state.policy.net.hidden_layers] == [
+        16,
+        8,
+    ]
 
 
 def test_discounted_reward_to_go():

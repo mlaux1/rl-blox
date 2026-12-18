@@ -19,6 +19,7 @@ from ..blox.function_approximator.policy_head import (
     StochasticPolicyBase,
 )
 from ..blox.losses import mse_value_loss, stochastic_policy_gradient_pseudo_loss
+from ..blox.state_value import critic_values
 from ..logging.logger import LoggerBase
 
 
@@ -262,8 +263,9 @@ def reinforce_gradient(
         Probabilistic policy that we want to update and has been used for
         exploration.
     value_function
-        Estimated value function that should be used as a baseline. Set it to
-        None if you do not want to use a baseline.
+        Estimated value function that should be used as a baseline. It maps
+        observations to values of shape (n_samples, 1). Set it to None if you
+        do not want to use a baseline.
     observations
         Samples that were collected with the policy.
     actions
@@ -292,7 +294,7 @@ def reinforce_gradient(
     """
     if value_function is not None:
         # state-value function as baseline, weights are advantages
-        baseline = value_function(observations).squeeze()
+        baseline = critic_values(value_function, observations)
     else:
         # no baseline, weights are MC returns
         baseline = jnp.zeros_like(returns)
@@ -316,7 +318,55 @@ def create_policy_gradient_continuous_state(
     value_network_learning_rate: float = 1e-2,
     value_network_optimizer: Callable = optax.adamw,
     seed: int = 0,
+    policy_state_independent_std: bool = False,
 ):
+    """Create a Gaussian policy and a value function for continuous actions.
+
+    Parameters
+    ----------
+    env : gym.Env
+        Environment or vector environment with flat observation and action
+        spaces.
+
+    policy_shared_head : bool, default=True
+        The mean and the log variance share the last layer of the policy
+        network. Ignored if ``policy_state_independent_std`` is set.
+
+    policy_hidden_nodes : list or tuple of int, default=(32,)
+        Numbers of hidden nodes of the policy network.
+
+    policy_activation : str, default="swish"
+        Activation function of the policy network.
+
+    policy_learning_rate : float, default=1e-4
+        Learning rate of the policy optimizer.
+
+    policy_optimizer : callable, default=optax.adamw
+        Optax optimizer of the policy.
+
+    value_network_hidden_nodes : list or tuple of int, default=(50, 50)
+        Numbers of hidden nodes of the value network.
+
+    value_network_learning_rate : float, default=1e-2
+        Learning rate of the value network optimizer.
+
+    value_network_optimizer : callable, default=optax.adamw
+        Optax optimizer of the value network.
+
+    seed : int, default=0
+        Seed for the initialization of the networks.
+
+    policy_state_independent_std : bool, default=False
+        The policy network predicts only the mean, and the log standard
+        deviation is a learned parameter that doesn't depend on the state.
+
+    Returns
+    -------
+    state : PolicyGradientState
+        Named tuple with the fields ``policy`` (GaussianPolicy),
+        ``policy_optimizer``, ``value_function`` and
+        ``value_function_optimizer``.
+    """
     if hasattr(env, "single_observation_space"):
         observation_space: gym.spaces.Box = env.single_observation_space
     else:
@@ -337,6 +387,7 @@ def create_policy_gradient_continuous_state(
         hidden_nodes=list(policy_hidden_nodes),
         activation=policy_activation,
         rngs=nnx.Rngs(seed),
+        state_independent_std=policy_state_independent_std,
     )
     policy = GaussianPolicy(policy_net)
     policy_optimizer = nnx.Optimizer(
@@ -461,7 +512,8 @@ def train_reinforce(
         Optimizer for policy network.
 
     value_function : nnx.Module or None, optional
-        Policy network. Maps observations to expected returns.
+        Value network. Maps observations to expected returns of shape
+        (n_samples, 1).
 
     value_function_optimizer : nnx.Optimizer or None, optional
         Optimizer for value function network.

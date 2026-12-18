@@ -11,29 +11,12 @@ from tqdm.rich import trange
 
 from ..blox.function_approximator.policy_head import StochasticPolicyBase
 from ..blox.gae import compute_gae
+from ..blox.rollout import (
+    next_observation_before_reset,
+    require_same_step_autoreset,
+)
+from ..blox.state_value import critic_values
 from ..logging.logger import LoggerBase
-
-
-def _final_observation(next_obs, info: dict):
-    """Next observations with the final observation of finished episodes.
-
-    With the ``SAME_STEP`` autoreset mode, ``next_obs`` contains the first
-    observation of a new episode for environments that finished an episode.
-    Their final observation is in ``info["final_obs"]``.
-    """
-    if "final_obs" not in info:
-        return next_obs
-    mask = np.asarray(info["_final_obs"])
-    if not mask.any():
-        return next_obs
-    final_obs = info["final_obs"]
-    if isinstance(final_obs, np.ndarray) and final_obs.dtype == object:
-        true_next_obs = np.array(next_obs, copy=True)
-        for i in np.flatnonzero(mask):
-            true_next_obs[i] = final_obs[i]
-        return jnp.asarray(true_next_obs)
-    mask = jnp.asarray(mask).reshape((-1,) + (1,) * (jnp.ndim(next_obs) - 1))
-    return jnp.where(mask, final_obs, next_obs)
 
 
 def collect_trajectories(
@@ -58,6 +41,11 @@ def collect_trajectories(
     """
     Run and collect `batch_size` steps of each environment.
 
+    Actions from a continuous action space are clipped to its bounds before
+    they are passed to the environments. The trajectories contain the
+    sampled actions, so that their log probabilities are those of the
+    policy.
+
     Parameters
     ----------
     envs : gym.vector.VectorEnv
@@ -65,7 +53,8 @@ def collect_trajectories(
     actor : StochasticPolicyBase
         The actor network.
     critic : nnx.Module
-        The critic network.
+        The critic network. It maps observations to values of shape
+        (n_samples, 1).
     key : jnp.ndarray
         Random key.
     batch_size : int, optional
@@ -106,12 +95,16 @@ def collect_trajectories(
     next_values = []
     obs = envs.reset()[0] if last_observation is None else last_observation
 
+    action_space = envs.single_action_space
     subkeys = jax.random.split(key, batch_size)
     for i in range(batch_size):
         action = actor.sample(obs, subkeys[i])
-        next_obs, reward, terminated, truncated, info = envs.step(
-            np.asarray(action)
-        )
+        env_action = np.asarray(action)
+        if isinstance(action_space, gym.spaces.Box):
+            env_action = np.clip(
+                env_action, action_space.low, action_space.high
+            )
+        next_obs, reward, terminated, truncated, info = envs.step(env_action)
 
         observations.append(obs)
         actions.append(action)
@@ -131,7 +124,9 @@ def collect_trajectories(
 
         # bootstrap from the final observation, not from the first
         # observation of the next episode (SAME_STEP autoreset)
-        next_value = critic(_final_observation(next_obs, info)).flatten()
+        next_value = critic_values(
+            critic, next_observation_before_reset(next_obs, info)
+        )
         terminated_arr.append(terminated)
         truncated_arr.append(truncated)
         next_values.append(next_value)
@@ -170,28 +165,41 @@ def ppo_loss(
     advantages: jnp.ndarray,
     returns: jnp.ndarray,
     clip: float = 0.2,
+    value_weight: float = 0.5,
+    entropy_weight: float = 0.0,
 ) -> jnp.ndarray:
     """
     Calculate the PPO loss.
+
+    The loss is the negative clipped surrogate objective plus
+    ``value_weight`` times the mean squared error of the values minus
+    ``entropy_weight`` times the mean entropy of the policy.
 
     Parameters
     ----------
     actor : StochasticPolicyBase
         The actor network.
     critic : nnx.Module
-        The critic network.
-    old_logps : jnp.ndarray
+        The critic network. It maps observations to values of shape
+        (n_samples, 1).
+    old_logps : jnp.ndarray, shape (n_samples,)
         Log probabilities of actions calculated during rollout.
-    observations : jnp.ndarray
+    observations : jnp.ndarray, shape (n_samples, ...)
         Batch of observations.
-    actions : jnp.ndarray
+    actions : jnp.ndarray, shape (n_samples, ...)
         Actions taken in each observation.
-    advantages : jnp.ndarray
+    advantages : jnp.ndarray, shape (n_samples,)
         Estimated advantages for each action.
-    returns : jnp.ndarray
+    returns : jnp.ndarray, shape (n_samples,)
         Computed returns.
     clip : float, optional
-        Clipping range for the PPO objective.
+        Clipping range of the probability ratio.
+    value_weight : float, optional
+        Weight of the value loss.
+    entropy_weight : float, optional
+        Weight of the entropy bonus. The entropy is only computed if the
+        weight is not 0, so that policies without a closed-form entropy can
+        be used. Under jit, it has to be a static argument.
 
     Returns
     -------
@@ -204,17 +212,57 @@ def ppo_loss(
     surrogate2 = jnp.clip(ratios, 1 - clip, 1 + clip) * advantages
     policy_loss = -jnp.mean(jnp.minimum(surrogate1, surrogate2))
 
-    values = critic(observations)
+    values = critic_values(critic, observations)
     value_loss = jnp.mean((returns - values) ** 2)
 
-    return (
-        policy_loss
-        + 0.5 * value_loss
-        - 0.01 * actor.entropy(observations).mean()
+    loss = policy_loss + value_weight * value_loss
+    if entropy_weight != 0.0:
+        loss -= entropy_weight * actor.entropy(observations).mean()
+    return loss
+
+
+def _check_minibatches(
+    n_samples: int, n_minibatches: int, normalize_advantages: bool
+):
+    """Raise a ValueError if the samples can't be split into minibatches."""
+    if n_minibatches < 1 or n_samples % n_minibatches != 0:
+        raise ValueError(
+            f"n_minibatches={n_minibatches} has to be a positive divisor of "
+            f"the number of samples {n_samples}."
+        )
+    if normalize_advantages and n_samples // n_minibatches < 2:
+        raise ValueError(
+            "Normalizing the advantages of a minibatch needs at least 2 "
+            f"samples, but n_minibatches={n_minibatches} splits {n_samples} "
+            "samples into minibatches of 1."
+        )
+
+
+def _minibatch_indices(
+    key: jnp.ndarray, n_samples: int, epochs: int, n_minibatches: int
+) -> jnp.ndarray:
+    """Shuffled sample indices with one row per minibatch.
+
+    Each epoch is a new permutation of all samples. The rows of the epochs
+    follow each other.
+    """
+    permutations = jax.vmap(lambda k: jax.random.permutation(k, n_samples))(
+        jax.random.split(key, epochs)
+    )
+    return permutations.reshape(
+        epochs * n_minibatches, n_samples // n_minibatches
     )
 
 
-@partial(nnx.jit, static_argnames="epochs")
+@partial(
+    nnx.jit,
+    static_argnames=(
+        "epochs",
+        "n_minibatches",
+        "entropy_weight",
+        "normalize_advantages",
+    ),
+)
 def update_ppo(
     actor: StochasticPolicyBase,
     critic: nnx.Module,
@@ -226,19 +274,35 @@ def update_ppo(
     terminated: jnp.ndarray,
     truncated: jnp.ndarray,
     next_value: jnp.ndarray,
+    key: jnp.ndarray,
     epochs: int = 1,
+    n_minibatches: int = 1,
+    gamma: float = 0.99,
+    gae_lambda: float = 0.95,
+    clip: float = 0.2,
+    value_weight: float = 0.5,
+    entropy_weight: float = 0.0,
+    normalize_advantages: bool = True,
 ) -> jnp.ndarray:
     """Updates the PPO agent.
 
     The advantages are computed per environment. All arrays have the layout
-    (n_steps, n_envs, ...) of :func:`collect_trajectories`.
+    (n_steps, n_envs, ...) of :func:`collect_trajectories`. Each epoch
+    shuffles the samples of all environments and splits them into
+    ``n_minibatches`` minibatches of equal size. Actor and critic are updated
+    once per minibatch.
 
     Arguments
     ---------
     actor : StochasticPolicyBase
         The actor network
     critic : nnx.Module
-        The critic network
+        The critic network. It maps observations to values of shape
+        (n_samples, 1).
+    optimizer_actor : nnx.Optimizer
+        Optimizer for the actor network.
+    optimizer_critic : nnx.Optimizer
+        Optimizer for the critic network.
     observation : jnp.ndarray, shape (n_steps, n_envs, ...)
         Array of observations.
     action : jnp.ndarray, shape (n_steps, n_envs, ...)
@@ -251,35 +315,96 @@ def update_ppo(
         Flags indicating episode truncation per step.
     next_value : jnp.ndarray, shape (n_steps, n_envs)
         Array of predicted next_values per step.
+    key : jnp.ndarray
+        Random key for shuffling the samples.
     epochs : int, optional
-        Number of training epochs.
+        Number of passes over the samples.
+    n_minibatches : int, optional
+        Number of minibatches per epoch. It has to divide n_steps * n_envs.
+        With ``normalize_advantages``, each minibatch needs at least 2
+        samples.
+    gamma : float, optional
+        Discount factor.
+    gae_lambda : float, optional
+        Lambda of the generalized advantage estimation.
+    clip : float, optional
+        Clipping range of the probability ratio.
+    value_weight : float, optional
+        Weight of the value loss.
+    entropy_weight : float, optional
+        Weight of the entropy bonus.
+    normalize_advantages : bool, optional
+        Normalize the advantages of each minibatch to mean 0 and standard
+        deviation 1.
 
     Returns
     -------
     loss_val : jnp.ndarray
-        Calculated loss.
+        Loss of the last minibatch before its update.
+
+    Raises
+    ------
+    ValueError
+        If ``n_minibatches`` isn't a positive divisor of n_steps * n_envs,
+        or if a minibatch would have fewer than 2 samples with
+        ``normalize_advantages``.
     """
     n_steps, n_envs = reward.shape
+    _check_minibatches(n_steps * n_envs, n_minibatches, normalize_advantages)
     observation = observation.reshape(n_steps * n_envs, *observation.shape[2:])
     action = action.reshape(n_steps * n_envs, *action.shape[2:])
-    value = critic(observation).reshape(n_steps, n_envs)
+    value = critic_values(critic, observation).reshape(n_steps, n_envs)
     # GAE per environment (in_axes=1), then flatten for the loss
-    advs, returns = jax.vmap(compute_gae, in_axes=(1, 1, 1, 1, 1), out_axes=1)(
-        reward, value, next_value, terminated, truncated
+    advantages, returns = jax.vmap(
+        partial(compute_gae, gamma=gamma, lmbda=gae_lambda),
+        in_axes=(1, 1, 1, 1, 1),
+        out_axes=1,
+    )(reward, value, next_value, terminated, truncated)
+    samples = (
+        actor.log_probability(observation, action),
+        observation,
+        action,
+        advantages.reshape(-1),
+        returns.reshape(-1),
     )
-    advs = advs.reshape(-1)
-    returns = returns.reshape(-1)
-    logp = actor.log_probability(observation, action)
-    loss_grad_fn = nnx.value_and_grad(ppo_loss, argnums=(0, 1))
+    minibatches = _minibatch_indices(
+        key, n_steps * n_envs, epochs, n_minibatches
+    )
 
-    for _ in range(epochs):
-        (loss_val), (grad_actor, grad_critic) = loss_grad_fn(
-            actor, critic, logp, observation, action, advs, returns
+    @nnx.scan(in_axes=(nnx.Carry, None, 0), out_axes=(nnx.Carry, 0))
+    def minibatch_update(models, samples, indices):
+        actor, critic, optimizer_actor, optimizer_critic = models
+        old_logps, observation, action, advantages, returns = (
+            x[indices] for x in samples
+        )
+        if normalize_advantages:
+            advantages = (advantages - advantages.mean()) / (
+                advantages.std() + 1e-8
+            )
+        loss, (grad_actor, grad_critic) = nnx.value_and_grad(
+            ppo_loss, argnums=(0, 1)
+        )(
+            actor,
+            critic,
+            old_logps,
+            observation,
+            action,
+            advantages,
+            returns,
+            clip,
+            value_weight,
+            entropy_weight,
         )
         optimizer_actor.update(actor, grad_actor)
         optimizer_critic.update(critic, grad_critic)
+        return (actor, critic, optimizer_actor, optimizer_critic), loss
 
-    return loss_val
+    _, losses = minibatch_update(
+        (actor, critic, optimizer_actor, optimizer_critic),
+        samples,
+        minibatches,
+    )
+    return losses[-1]
 
 
 def train_ppo(
@@ -291,6 +416,13 @@ def train_ppo(
     iterations: int = 3000,
     epochs: int = 1,
     batch_size: int = 64,
+    n_minibatches: int = 1,
+    gamma: float = 0.99,
+    gae_lambda: float = 0.95,
+    clip: float = 0.2,
+    value_weight: float = 0.5,
+    entropy_weight: float = 0.0,
+    normalize_advantages: bool = True,
     seed: int = 1,
     logger: LoggerBase | None = None,
     progress_bar: bool = True,
@@ -298,14 +430,20 @@ def train_ppo(
     """
     Train a PPO agent.
 
+    Actions from a continuous action space are clipped to its bounds before
+    they are passed to the environments. The gradients can be clipped with
+    the optimizers, e.g., with ``optax.clip_by_global_norm``.
+
     Parameters
     ----------
     envs : gym.vector.VectorEnv
-        The vectorized training environment.
+        The vectorized training environment. It has to use the SAME_STEP
+        autoreset mode.
     actor : StochasticPolicyBase
         The actor network.
     critic : nnx.Module
-        The critic network.
+        The critic network. It maps observations to values of shape
+        (n_samples, 1).
     optimizer_actor : nnx.Optimizer
         Optimizer for the actor network.
     optimizer_critic : nnx.Optimizer
@@ -313,9 +451,28 @@ def train_ppo(
     iterations : int, optional
         Number of training iterations.
     epochs : int, optional
-        Number of training epochs per iteration.
+        Number of passes over the samples of an iteration.
     batch_size : int, optional
-        Batch size per update.
+        Number of steps per environment and iteration. The steps of all
+        environments are the samples of an iteration.
+    n_minibatches : int, optional
+        Number of minibatches per epoch. It has to divide
+        batch_size * n_envs. With ``normalize_advantages``, each minibatch
+        needs at least 2 samples.
+    gamma : float, optional
+        Discount factor.
+    gae_lambda : float, optional
+        Lambda of the generalized advantage estimation.
+    clip : float, optional
+        Clipping range of the probability ratio.
+    value_weight : float, optional
+        Weight of the value loss.
+    entropy_weight : float, optional
+        Weight of the entropy bonus. The entropy is only computed if the
+        weight is not 0.
+    normalize_advantages : bool, optional
+        Normalize the advantages of each minibatch to mean 0 and standard
+        deviation 1.
     seed : int, optional
         Random seed for reproducibility.
     logger : LoggerBase, optional
@@ -333,23 +490,36 @@ def train_ppo(
         Updated actor optimizer.
     optimizer_critic : nnx.Optimizer
         Updated critic optimizer.
+
+    Raises
+    ------
+    ValueError
+        If the vectorized environment doesn't use the SAME_STEP autoreset
+        mode, if ``n_minibatches`` isn't a positive divisor of
+        batch_size * n_envs, or if a minibatch would have fewer than 2
+        samples with ``normalize_advantages``.
+    NotImplementedError
+        If ``entropy_weight`` is not 0 and the actor has no closed-form
+        entropy, e.g.,
+        :class:`~.blox.function_approximator.policy_head.GaussianTanhPolicy`.
     """
+    require_same_step_autoreset(envs)
+    _check_minibatches(
+        batch_size * envs.num_envs, n_minibatches, normalize_advantages
+    )
     key = jax.random.key(seed)
     last_observation, _ = envs.reset(seed=seed)
+    if entropy_weight != 0.0:
+        # fails before the first rollout if the actor has no entropy
+        actor.entropy(jnp.asarray(last_observation))
     envs = gym.wrappers.vector.RecordEpisodeStatistics(envs)
-    assert (
-        envs.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
-    ), (
-        "Vectorized Env has to be instantiated with the SAME_STEP autoreset "
-        "mode."
-    )
 
     if logger is not None:
         logger.start_new_episode()
 
     global_step = 0
     for iteration in trange(iterations, disable=not progress_bar):
-        key, subkey = jax.random.split(key)
+        key, subkey, update_key = jax.random.split(key, 3)
         (
             observation,
             action,
@@ -381,7 +551,15 @@ def train_ppo(
             terminated,
             truncated,
             next_value,
+            update_key,
             epochs,
+            n_minibatches,
+            gamma,
+            gae_lambda,
+            clip,
+            value_weight,
+            entropy_weight,
+            normalize_advantages,
         )
 
         if logger is not None:

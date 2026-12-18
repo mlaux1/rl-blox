@@ -25,6 +25,7 @@ hparams_algorithm = dict(
     batch_size=64,
     iterations=1000,
     epochs=2,
+    entropy_weight=0.01,
     seed=seed,
 )
 
@@ -77,6 +78,7 @@ actor, critic, optimizer_actor, optimizer_critic = train_ppo(
     optimizer_critic,
     iterations=hparams_algorithm["iterations"],
     epochs=hparams_algorithm["epochs"],
+    entropy_weight=hparams_algorithm["entropy_weight"],
     logger=logger,
     batch_size=hparams_algorithm["batch_size"],
 )
