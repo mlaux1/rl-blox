@@ -1,3 +1,4 @@
+import gymnasium as gym
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -44,3 +45,36 @@ def test_ts_inf_samples_each_output_with_its_variance():
         jnp.exp(0.5 * log_vars[0, 0]),
         rtol=0.05,
     )
+
+
+def test_train_pets_continues_from_the_reset_observation():
+    env = gym.make("Pendulum-v1")
+    dynamics_model = create_pets_state(env, seed=0, hidden_nodes=(8,))
+
+    result = train_pets(
+        env,
+        pendulum_reward,
+        dynamics_model,
+        plan_horizon=2,
+        n_particles=2,
+        n_samples=4,
+        n_opt_iter=1,
+        seed=0,
+        buffer_size=1_000,
+        total_timesteps=203,
+        learning_starts=1_000,
+        progress_bar=False,
+    )
+    env.close()
+
+    buffer = result.replay_buffer.buffer
+    observation = np.asarray(buffer["observation"][:203])
+    next_observation = np.asarray(buffer["next_observation"][:203])
+    reference_env = gym.make("Pendulum-v1")
+    reference_env.reset(seed=0)
+    second_reset_observation, _ = reference_env.reset()
+    reference_env.close()
+    # Pendulum-v1 truncates its episodes after 200 steps
+    np.testing.assert_array_equal(observation[1:200], next_observation[:199])
+    np.testing.assert_array_equal(observation[200], second_reset_observation)
+    np.testing.assert_array_equal(observation[201:], next_observation[200:202])
