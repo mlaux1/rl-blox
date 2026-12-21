@@ -7,6 +7,7 @@ from flax import nnx
 from rl_blox.algorithm import pets
 from rl_blox.algorithm.pets import create_pets_state, train_pets, ts_inf
 from rl_blox.algorithm.pets_reward_models import pendulum_reward
+from rl_blox.blox import probabilistic_ensemble
 from rl_blox.blox.probabilistic_ensemble import GaussianMLPEnsemble
 
 
@@ -252,3 +253,34 @@ def test_train_pets_trains_on_all_transitions(monkeypatch):
         np.testing.assert_array_equal(
             next_observations, buffer["next_observation"][:n_transitions]
         )
+
+
+def test_create_pets_state_bootstraps_as_many_samples_as_transitions(
+    monkeypatch,
+):
+    bootstrap_shapes = []
+    bootstrap = probabilistic_ensemble.bootstrap
+
+    def recording_bootstrap(*args, **kwargs):
+        indices = bootstrap(*args, **kwargs)
+        bootstrap_shapes.append(indices.shape)
+        return indices
+
+    monkeypatch.setattr(
+        probabilistic_ensemble, "bootstrap", recording_bootstrap
+    )
+    env = gym.make("Pendulum-v1")
+    dynamics_model = create_pets_state(env, seed=0, hidden_nodes=(8,))
+    env.close()
+    observations = jax.random.normal(jax.random.key(1), (20, 3))
+
+    pets.update_dynamics_model(
+        dynamics_model,
+        observations,
+        jax.random.normal(jax.random.key(2), (20, 1)),
+        observations + 0.1,
+        jax.random.key(3),
+        n_epochs=1,
+    )
+
+    assert bootstrap_shapes == [(5, 20)]

@@ -325,7 +325,7 @@ def create_pets_state(
     activation: str = "swish",
     learning_rate: float = 1e-3,
     weight_decay: float = 1e-3,
-    train_size: float = 0.7,
+    train_size: float = 1.0,
     batch_size: int = 32,
 ):
     model = GaussianMLPEnsemble(
