@@ -169,3 +169,65 @@ def test_train_pets_plans_and_trains_with_different_keys(monkeypatch):
     assert len(planning_keys) == 20
     assert len(training_keys) == 2
     assert not set(planning_keys) & set(training_keys)
+
+
+def test_train_pets_trains_on_all_transitions(monkeypatch):
+    training_sets = []
+    update_dynamics_model = pets.update_dynamics_model
+
+    def recording_update_dynamics_model(
+        dynamics_model, observations, actions, next_observations, key, n_epochs
+    ):
+        training_sets.append(
+            (
+                np.array(observations),
+                np.array(actions),
+                np.array(next_observations),
+            )
+        )
+        return update_dynamics_model(
+            dynamics_model,
+            observations,
+            actions,
+            next_observations,
+            key,
+            n_epochs,
+        )
+
+    monkeypatch.setattr(
+        pets, "update_dynamics_model", recording_update_dynamics_model
+    )
+    env = gym.make("Pendulum-v1")
+    dynamics_model = create_pets_state(env, seed=0, hidden_nodes=(8,))
+
+    result = train_pets(
+        env,
+        pendulum_reward,
+        dynamics_model,
+        plan_horizon=2,
+        n_particles=2,
+        n_samples=4,
+        n_opt_iter=1,
+        seed=0,
+        buffer_size=100,
+        total_timesteps=30,
+        learning_starts=10,
+        learning_starts_gradient_steps=1,
+        n_steps_per_iteration=10,
+        gradient_steps=1,
+        progress_bar=False,
+    )
+    env.close()
+
+    buffer = result.replay_buffer.buffer
+    assert len(training_sets) == 2
+    for (observations, actions, next_observations), n_transitions in zip(
+        training_sets, (10, 20), strict=True
+    ):
+        np.testing.assert_array_equal(
+            observations, buffer["observation"][:n_transitions]
+        )
+        np.testing.assert_array_equal(actions, buffer["action"][:n_transitions])
+        np.testing.assert_array_equal(
+            next_observations, buffer["next_observation"][:n_transitions]
+        )

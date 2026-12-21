@@ -8,7 +8,6 @@ from functools import partial
 import chex
 import gymnasium as gym
 import jax
-import numpy as np
 import optax
 from flax import nnx, struct
 from jax import numpy as jnp
@@ -511,7 +510,6 @@ def train_pets(
            (NeurIPS'18). Curran Associates Inc., Red Hook, NY, USA, 4759–4770.
            https://papers.nips.cc/paper_files/paper/2018/hash/3de568f8597b94bda53149c7d7f5958c-Abstract.html
     """
-    rng = np.random.default_rng(seed)
     key, mpc_key = jax.random.split(jax.random.key(seed), 2)
 
     assert isinstance(env.action_space, gym.spaces.Box), (
@@ -581,12 +579,15 @@ def train_pets(
             t >= learning_starts
             and (t - learning_starts) % n_steps_per_iteration == 0
         ):
-            D_obs, D_acts, _, D_next_obs, _ = replay_buffer.sample_batch(
-                len(replay_buffer), rng
-            )
+            n_transitions = len(replay_buffer)
             key, train_key = jax.random.split(key)
             dynamics_model_loss = update_dynamics_model(
-                dynamics_model, D_obs, D_acts, D_next_obs, train_key, n_epochs
+                dynamics_model,
+                replay_buffer.buffer["observation"][:n_transitions],
+                replay_buffer.buffer["action"][:n_transitions],
+                replay_buffer.buffer["next_observation"][:n_transitions],
+                train_key,
+                n_epochs,
             )
             n_epochs = gradient_steps
             if logger is not None:

@@ -85,3 +85,58 @@ def test_train_ensemble_shuffles_with_keys_that_are_not_split(monkeypatch):
 
     assert len(permutation_keys) == 3
     assert not set(permutation_keys) & set(split_keys)
+
+
+def test_train_ensemble_predicts_the_same_for_affinely_transformed_inputs():
+    X = jax.random.normal(jax.random.key(1), (64, 4))
+    Y = jax.random.normal(jax.random.key(2), (64, 3))
+    x = jax.random.normal(jax.random.key(3), (5, 4))
+    scale = jnp.array([100.0, 0.01, 3.0, 7.0])
+    shift = jnp.array([-50.0, 2.0, 0.5, 3.0])
+    model = GaussianMLPEnsemble(3, True, 4, 3, [8], "swish", nnx.Rngs(0))
+    transformed_model = nnx.clone(model)
+    for m, inputs in ((model, X), (transformed_model, X * scale + shift)):
+        optimizer = nnx.Optimizer(m, optax.sgd(1e-2), wrt=nnx.Param)
+        train_ensemble(m, optimizer, 1.0, inputs, Y, 3, 16, jax.random.key(4))
+    x_transformed = x * scale + shift
+
+    predictions = [
+        model(x),
+        model.aggregate(x),
+        model.base_predict(x, 1),
+        model.base_distribution(x, 1).mean(),
+        model.base_distribution(x, 1).stddev(),
+    ]
+    transformed_predictions = [
+        transformed_model(x_transformed),
+        transformed_model.aggregate(x_transformed),
+        transformed_model.base_predict(x_transformed, 1),
+        transformed_model.base_distribution(x_transformed, 1).mean(),
+        transformed_model.base_distribution(x_transformed, 1).stddev(),
+    ]
+    for prediction, transformed_prediction in zip(
+        jax.tree.leaves(predictions),
+        jax.tree.leaves(transformed_predictions),
+        strict=True,
+    ):
+        np.testing.assert_allclose(
+            prediction, transformed_prediction, atol=1e-4
+        )
+
+
+def test_train_ensemble_sets_input_statistics_of_each_training_set():
+    model = GaussianMLPEnsemble(3, True, 3, 2, [8], "swish", nnx.Rngs(0))
+    optimizer = nnx.Optimizer(model, optax.adam(1e-3), wrt=nnx.Param)
+    Y = jax.random.normal(jax.random.key(1), (4, 2))
+    X1 = jnp.array(
+        [[0.0, 1.0, 5.0], [2.0, 1.0, 5.0], [4.0, 3.0, 5.0], [6.0, 3.0, 5.0]]
+    )
+    X2 = 10.0 * X1 - 1.0
+
+    train_ensemble(model, optimizer, 1.0, X1, Y, 1, 2, jax.random.key(2))
+    np.testing.assert_allclose(model.input_mean[...], [3.0, 2.0, 5.0])
+    np.testing.assert_allclose(model.input_std[...], [5.0**0.5, 1.0, 1.0])
+
+    train_ensemble(model, optimizer, 1.0, X2, Y, 1, 2, jax.random.key(3))
+    np.testing.assert_allclose(model.input_mean[...], [29.0, 19.0, 49.0])
+    np.testing.assert_allclose(model.input_std[...], [500.0**0.5, 10.0, 1.0])

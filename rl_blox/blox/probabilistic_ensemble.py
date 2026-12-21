@@ -21,6 +21,10 @@ def constrained_param(
 class GaussianMLPEnsemble(nnx.Module):
     """Ensemble of Gaussian MLPs.
 
+    The ensemble standardizes its inputs with ``input_mean`` and
+    ``input_std``, which :func:`train_ensemble` sets to the mean and standard
+    deviation of its training inputs.
+
     Parameters
     ----------
     n_ensemble
@@ -58,6 +62,8 @@ class GaussianMLPEnsemble(nnx.Module):
     ensemble: GaussianMLP
     n_ensemble: int
     n_outputs: int
+    input_mean: nnx.Variable[jnp.ndarray]
+    input_std: nnx.Variable[jnp.ndarray]
 
     def __init__(
         self,
@@ -86,6 +92,9 @@ class GaussianMLPEnsemble(nnx.Module):
 
         self.ensemble = make_model(rngs)
 
+        self.input_mean = nnx.Variable(jnp.zeros(n_features))
+        self.input_std = nnx.Variable(jnp.ones(n_features))
+
         self.raw_min_log_var = nnx.Param(jnp.zeros(self.n_outputs))
         self.raw_max_log_var = nnx.Param(jnp.zeros(self.n_outputs))
 
@@ -105,12 +114,16 @@ class GaussianMLPEnsemble(nnx.Module):
     def max_log_var(self):
         return constrained_param(self.raw_max_log_var.value, -4.0, 5.0)
 
+    def _standardize(self, x: jnp.ndarray) -> jnp.ndarray:
+        return (x - self.input_mean[...]) / self.input_std[...]
+
     def _safe_log_var(self, log_var: jnp.ndarray) -> jnp.ndarray:
         """Softly clamp log variances of shape (..., n_outputs)."""
         log_var = self.max_log_var - nnx.softplus(self.max_log_var - log_var)
         return self.min_log_var + nnx.softplus(log_var - self.min_log_var)
 
     def __call__(self, x: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
+        x = self._standardize(x)
         if x.ndim == 2:
             means, log_vars = self._forward_ensemble(self.ensemble, x)
         elif x.ndim == 3:
@@ -141,7 +154,9 @@ class GaussianMLPEnsemble(nnx.Module):
             epistemic variance is the variance of the individual means of the
             ensemble.
         """
-        means, log_vars = self._forward_ensemble(self.ensemble, x)
+        means, log_vars = self._forward_ensemble(
+            self.ensemble, self._standardize(x)
+        )
 
         log_vars = self._safe_log_var(log_vars)
 
@@ -172,7 +187,7 @@ class GaussianMLPEnsemble(nnx.Module):
         graphdef, state = nnx.split(self.ensemble)
         state_i = jax.tree.map(lambda x: x[i], state)
         base_model = nnx.merge(graphdef, state_i)
-        mean_i, log_var_i = base_model(x)
+        mean_i, log_var_i = base_model(self._standardize(x))
         log_var_i = self._safe_log_var(log_var_i)
         return mean_i, jnp.exp(log_var_i)
 
@@ -198,7 +213,7 @@ class GaussianMLPEnsemble(nnx.Module):
         graphdef, state = nnx.split(self.ensemble)
         state_i = jax.tree.map(lambda x: x[i], state)
         base_model = nnx.merge(graphdef, state_i)
-        mean_i, log_var_i = base_model(x)
+        mean_i, log_var_i = base_model(self._standardize(x))
         log_var_i = self._safe_log_var(log_var_i)
         std_i = jnp.exp(0.5 * log_var_i)
         return dist.MultivariateNormalDiag(loc=mean_i, scale_diag=std_i)
@@ -399,9 +414,19 @@ def train_ensemble(
     -------
     loss
         Measured in last epoch.
+
+    Notes
+    -----
+    Before training, the input statistics of the model are set to the mean
+    and standard deviation of X. A standard deviation below 1e-12 is set to
+    1.
     """
     assert batch_size > 0
     assert n_epochs > 0
+
+    input_std = jnp.std(X, axis=0)
+    model.input_mean[...] = jnp.mean(X, axis=0)
+    model.input_std[...] = jnp.where(input_std < 1e-12, 1.0, input_std)
 
     key, bootstrap_key = jax.random.split(key, 2)
     n_samples = len(X)
