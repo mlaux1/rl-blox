@@ -119,9 +119,6 @@ def _pets_optimize(
     obs: jnp.ndarray,
 ) -> jnp.ndarray:
     """Optimize plan with PE-TS."""
-    best_plan = mean
-    best_return = -jnp.inf
-
     key, bootstrap_key = jax.random.split(key, 2)
     model_indices = jax.random.randint(
         bootstrap_key,
@@ -132,16 +129,15 @@ def _pets_optimize(
 
     var = config.init_var
     for _ in range(config.n_opt_iter):
-        mean, var, best_plan, best_return, expected_returns = _pets_opt_iter(
+        key, iteration_key = jax.random.split(key, 2)
+        mean, var = _pets_opt_iter(
             config,
             dynamics_model,
-            key,
+            iteration_key,
             obs,
             model_indices,
             mean,
             var,
-            best_plan,
-            best_return,
         )
 
     return mean
@@ -155,9 +151,7 @@ def _pets_opt_iter(
     model_indices: jnp.ndarray,
     mean: jnp.ndarray,
     var: jnp.ndarray,
-    best_plan: jnp.ndarray,
-    best_return: jnp.ndarray,
-) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> tuple[jnp.ndarray, jnp.ndarray]:
     """One iteration of the optimizer."""
     key, sampling_key = jax.random.split(key, 2)
     actions = config.sample_fn(mean, var, sampling_key)
@@ -197,17 +191,7 @@ def _pets_opt_iter(
         actions, trajectories, config.reward_model
     )
     chex.assert_shape(expected_returns, (config.n_samples,))
-    mean, var = config.update_fn(actions, expected_returns, mean, var)
-    best_idx = jnp.argmax(expected_returns)
-    best_return = jnp.where(
-        expected_returns[best_idx] >= best_return,
-        expected_returns[best_idx],
-        best_return,
-    )
-    best_plan = jnp.where(
-        expected_returns[best_idx] >= best_return, actions[best_idx], best_plan
-    )
-    return mean, var, best_plan, best_return, expected_returns
+    return config.update_fn(actions, expected_returns, mean, var)
 
 
 @nnx.jit
@@ -528,7 +512,7 @@ def train_pets(
            https://papers.nips.cc/paper_files/paper/2018/hash/3de568f8597b94bda53149c7d7f5958c-Abstract.html
     """
     rng = np.random.default_rng(seed)
-    key = jax.random.key(seed)
+    key, mpc_key = jax.random.split(jax.random.key(seed), 2)
 
     assert isinstance(env.action_space, gym.spaces.Box), (
         "only continuous action space is supported"
@@ -565,7 +549,7 @@ def train_pets(
     mpc_state = PETSMPCState(
         dynamics_model=dynamics_model.model,
         prev_plan=PETSMPCState.initial_plan(mpc_config),
-        key=jax.random.key(seed),
+        key=mpc_key,
     )
     try:
         mpc_optimize_fn = nnx.jit(partial(_pets_optimize, mpc_config))

@@ -413,7 +413,7 @@ def train_ensemble(
     for t in range(1, n_epochs + 1):
         key, shuffle_key = jax.random.split(key, 2)
         shuffled_indices = jax.random.permutation(
-            key, bootstrap_indices, axis=1
+            shuffle_key, bootstrap_indices, axis=1
         )
         remaining = -(bootstrap_indices.shape[1] % batch_size)
         if remaining:

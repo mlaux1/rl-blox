@@ -4,6 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 from flax import nnx
 
+from rl_blox.algorithm import pets
 from rl_blox.algorithm.pets import create_pets_state, train_pets, ts_inf
 from rl_blox.algorithm.pets_reward_models import pendulum_reward
 from rl_blox.blox.probabilistic_ensemble import GaussianMLPEnsemble
@@ -78,3 +79,93 @@ def test_train_pets_continues_from_the_reset_observation():
     np.testing.assert_array_equal(observation[1:200], next_observation[:199])
     np.testing.assert_array_equal(observation[200], second_reset_observation)
     np.testing.assert_array_equal(observation[201:], next_observation[200:202])
+
+
+def test_pets_optimize_samples_each_iteration_with_a_new_key():
+    env = gym.make("Pendulum-v1")
+    sample_fn, update_fn = pets._init_mpc_optimizer_cem(env.action_space, 3, 8)
+    env.close()
+    sampling_keys = []
+
+    def recording_sample_fn(mean, var, key):
+        sampling_keys.append(np.asarray(jax.random.key_data(key)))
+        return sample_fn(mean, var, key)
+
+    config = pets.PETSMPCConfig(
+        plan_horizon=3,
+        n_particles=2,
+        n_samples=8,
+        n_opt_iter=4,
+        init_with_previous_plan=False,
+        reward_model=pendulum_reward,
+        action_space_shape=(1,),
+        avg_act=jnp.zeros(1),
+        init_var=jnp.ones((3, 1)),
+        sample_fn=recording_sample_fn,
+        update_fn=update_fn,
+    )
+    model = GaussianMLPEnsemble(5, True, 4, 3, [8], "swish", nnx.Rngs(0))
+
+    pets._pets_optimize(
+        config, model, jnp.zeros((3, 1)), jax.random.key(0), jnp.zeros(3)
+    )
+
+    assert len(sampling_keys) == 4
+    assert len({key.tobytes() for key in sampling_keys}) == 4
+
+
+def test_train_pets_plans_and_trains_with_different_keys(monkeypatch):
+    planning_keys = []
+    training_keys = []
+    mpc_action = pets.mpc_action
+    update_dynamics_model = pets.update_dynamics_model
+
+    def recording_mpc_action(config, state, optimize_fn, obs):
+        def recording_optimize_fn(model, plan, key, obs):
+            planning_keys.append(np.asarray(jax.random.key_data(key)).tobytes())
+            return optimize_fn(model, plan, key, obs)
+
+        return mpc_action(config, state, recording_optimize_fn, obs)
+
+    def recording_update_dynamics_model(
+        dynamics_model, observations, actions, next_observations, key, n_epochs
+    ):
+        training_keys.append(np.asarray(jax.random.key_data(key)).tobytes())
+        return update_dynamics_model(
+            dynamics_model,
+            observations,
+            actions,
+            next_observations,
+            key,
+            n_epochs,
+        )
+
+    monkeypatch.setattr(pets, "mpc_action", recording_mpc_action)
+    monkeypatch.setattr(
+        pets, "update_dynamics_model", recording_update_dynamics_model
+    )
+    env = gym.make("Pendulum-v1")
+    dynamics_model = create_pets_state(env, seed=0, hidden_nodes=(8,))
+
+    train_pets(
+        env,
+        pendulum_reward,
+        dynamics_model,
+        plan_horizon=2,
+        n_particles=2,
+        n_samples=4,
+        n_opt_iter=1,
+        seed=0,
+        buffer_size=100,
+        total_timesteps=30,
+        learning_starts=10,
+        learning_starts_gradient_steps=1,
+        n_steps_per_iteration=10,
+        gradient_steps=1,
+        progress_bar=False,
+    )
+    env.close()
+
+    assert len(planning_keys) == 20
+    assert len(training_keys) == 2
+    assert not set(planning_keys) & set(training_keys)

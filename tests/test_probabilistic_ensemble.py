@@ -1,10 +1,14 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+import optax
 import pytest
 from flax import nnx
 
-from rl_blox.blox.probabilistic_ensemble import GaussianMLPEnsemble
+from rl_blox.blox.probabilistic_ensemble import (
+    GaussianMLPEnsemble,
+    train_ensemble,
+)
 
 
 def ensemble_with_log_vars(log_vars):
@@ -45,3 +49,39 @@ def test_base_predict_has_one_variance_per_output():
     assert var.shape == (5, 3)
     np.testing.assert_allclose(mean, means[1], rtol=1e-5)
     np.testing.assert_allclose(var, jnp.exp(log_vars[1]), rtol=1e-5)
+
+
+def test_train_ensemble_shuffles_with_keys_that_are_not_split(monkeypatch):
+    model = GaussianMLPEnsemble(3, True, 4, 3, [8], "swish", nnx.Rngs(0))
+    optimizer = nnx.Optimizer(model, optax.adam(1e-3), wrt=nnx.Param)
+    X = jax.random.normal(jax.random.key(1), (20, 4))
+    Y = jax.random.normal(jax.random.key(2), (20, 3))
+    split_keys = []
+    permutation_keys = []
+    split = jax.random.split
+    permutation = jax.random.permutation
+
+    def recording_split(key, *args, **kwargs):
+        split_keys.append(np.asarray(jax.random.key_data(key)).tobytes())
+        return split(key, *args, **kwargs)
+
+    def recording_permutation(key, *args, **kwargs):
+        permutation_keys.append(np.asarray(jax.random.key_data(key)).tobytes())
+        return permutation(key, *args, **kwargs)
+
+    monkeypatch.setattr(jax.random, "split", recording_split)
+    monkeypatch.setattr(jax.random, "permutation", recording_permutation)
+
+    train_ensemble(
+        model,
+        optimizer,
+        0.7,
+        X,
+        Y,
+        n_epochs=3,
+        batch_size=4,
+        key=jax.random.key(0),
+    )
+
+    assert len(permutation_keys) == 3
+    assert not set(permutation_keys) & set(split_keys)
