@@ -299,7 +299,7 @@ def bootstrap(
     Returns
     -------
     indices : array, shape (n_ensemble, n_bootstrapped)
-        Indices of
+        Indices of the training samples of each model.
     """
     n_bootstrapped = int(train_size * n_samples)
     return jax.random.choice(
@@ -396,6 +396,8 @@ def train_ensemble(
         Probabilistic ensemble.
     optimizer
         Optimization algorithm.
+    train_size
+        Fraction of the training set size to be sampled for each model.
     X
         Feature matrix.
     Y

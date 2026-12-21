@@ -10,18 +10,39 @@ from rl_blox.algorithm.pets_reward_models import pendulum_reward
 from rl_blox.blox.probabilistic_ensemble import GaussianMLPEnsemble
 
 
-def test_pets(pendulum_env):
+def test_train_pets_fits_the_dynamics_and_plans(pendulum_env):
+    dynamics_model = create_pets_state(
+        pendulum_env, seed=0, hidden_nodes=(32, 32)
+    )
 
-    dynamics_model = create_pets_state(pendulum_env, seed=0)
-    train_pets(
+    result = train_pets(
         pendulum_env,
         pendulum_reward,
         dynamics_model,
-        plan_horizon=25,
-        n_particles=20,
-        n_samples=400,
-        total_timesteps=10,
+        plan_horizon=5,
+        n_particles=5,
+        n_samples=20,
+        n_opt_iter=2,
+        seed=0,
+        buffer_size=1_000,
+        total_timesteps=210,
+        learning_starts=200,
+        learning_starts_gradient_steps=100,
+        progress_bar=False,
     )
+
+    buffer = result.replay_buffer.buffer
+    observations = buffer["observation"][:200]
+    deltas = buffer["next_observation"][:200] - observations
+    mean, _ = dynamics_model.model.aggregate(
+        jnp.hstack((observations, buffer["action"][:200]))
+    )
+    model_error = np.mean(np.sum((mean - deltas) ** 2, axis=1))
+    no_change_error = np.mean(np.sum(deltas**2, axis=1))
+    assert model_error < 0.05 * no_change_error
+    planned_actions = buffer["action"][200:210]
+    assert np.all(planned_actions >= pendulum_env.action_space.low)
+    assert np.all(planned_actions <= pendulum_env.action_space.high)
 
 
 def test_ts_inf_samples_each_output_with_its_variance():

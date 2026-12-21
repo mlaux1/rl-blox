@@ -14,10 +14,10 @@ def pendulum_reward(act: ArrayLike, obs: ArrayLike) -> jnp.ndarray:
 
     Parameters
     ----------
-    act : array, shape (..., 3)
+    act : array, shape (..., 1)
         Action.
 
-    obs : array, shape (..., 1)
+    obs : array, shape (..., 3)
         Observation.
 
     Returns

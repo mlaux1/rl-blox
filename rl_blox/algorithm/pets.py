@@ -220,10 +220,10 @@ def ts_inf(
 
     Parameters
     ----------
-    keys : array, shape (n_samples, n_particles)
+    key : array, shape (n_samples, n_particles)
         Keys for random number generator.
-    model_idx : array, (n_particles,)
-        Each particle will use another base model for sampling.
+    model_idx : array, shape (n_particles,)
+        Index of the base model that each particle uses for sampling.
     acts : array, shape (n_samples, plan_horizon) + action_space.shape
         A sequence of actions to take for each sample of the optimizer.
         Actions at times t:t+T with the horizon T.
@@ -423,13 +423,15 @@ def train_pets(
         Learning starts after this number of random steps was taken in the
         environment. Should correspond to the expected number of steps in one
         episode.
-    learning_start_gradient_steps
-        Number of gradient steps used after learning_starts steps.
+    learning_starts_gradient_steps, optional
+        Number of epochs to train the dynamics model after learning_starts
+        steps.
     n_steps_per_iteration
         Number of steps to take in the environment before we refine the model.
         Should correspond to the expected number of steps in one episode.
     gradient_steps, optional
-        Number of gradient steps during one training phase.
+        Number of epochs to train the dynamics model in each later training
+        phase.
     replay_buffer : ReplayBuffer
         Replay buffer.
     logger : logger.LoggerBase, optional
@@ -444,7 +446,7 @@ def train_pets(
         MPC config.
     mpc_state : PETSMPCState
         MPC state.
-    optimizer_fn : callable
+    mpc_optimize_fn : callable
         PETS action optimizer.
     replay_buffer : ReplayBuffer
         Replay buffer.
@@ -491,12 +493,11 @@ def train_pets(
     episode-driven training to step-driven training so that you can specify
     an initial number of random steps (`learning_starts`), a total number of
     steps (`total_timesteps`), and a number of steps that will be recorded
-    before the dynamics model is trained for an epoch
-    (`n_steps_per_iteration`).
+    before the dynamics model is trained again (`n_steps_per_iteration`).
 
-    In addition, the number of gradient steps to train the initial model
-    (`learning_start_gradient_steps`) and to train the model in each iteration
-    (`gradient_steps`) can be specified separately.
+    In addition, the number of epochs to train the initial model
+    (`learning_starts_gradient_steps`) and to train the model in each
+    iteration (`gradient_steps`) can be specified separately.
 
     The model-predictive controller can be configured to not initialize with
     the last solution (`init_with_previous_plan=False`) if desired.
@@ -681,8 +682,8 @@ def update_dynamics_model(
 
     Parameters
     ----------
-    dynamics_model : GaussianMLPEnsemble
-        Dynamics model to train.
+    dynamics_model : EnsembleTrainState
+        Dynamics model to train with its optimizer.
 
     observations : array-like, shape (n_samples, n_observation_features)
         Observations.
