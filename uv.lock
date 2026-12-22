@@ -3710,7 +3710,7 @@ requires-dist = [
     { name = "flax", specifier = ">=0.12" },
     { name = "gymnasium", specifier = ">=1.2.0" },
     { name = "gymnasium", extras = ["classic-control", "mujoco", "toy-text"], marker = "extra == 'examples'" },
-    { name = "jax", specifier = ">=0.7.1" },
+    { name = "jax", specifier = ">=0.7.1,<0.12.2" },
     { name = "matplotlib", marker = "extra == 'examples'" },
     { name = "metaworld", marker = "extra == 'examples'", specifier = ">=3.0" },
     { name = "mlflow", marker = "extra == 'logging'" },

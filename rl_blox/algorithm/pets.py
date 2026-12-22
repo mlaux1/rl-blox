@@ -8,7 +8,6 @@ from functools import partial
 import chex
 import gymnasium as gym
 import jax
-import numpy as np
 import optax
 from flax import nnx, struct
 from jax import numpy as jnp
@@ -119,29 +118,19 @@ def _pets_optimize(
     obs: jnp.ndarray,
 ) -> jnp.ndarray:
     """Optimize plan with PE-TS."""
-    best_plan = mean
-    best_return = -jnp.inf
-
-    key, bootstrap_key = jax.random.split(key, 2)
-    model_indices = jax.random.randint(
-        bootstrap_key,
-        shape=(config.n_particles,),
-        minval=0,
-        maxval=dynamics_model.n_ensemble,
-    )
+    model_indices = jnp.arange(config.n_particles) % dynamics_model.n_ensemble
 
     var = config.init_var
     for _ in range(config.n_opt_iter):
-        mean, var, best_plan, best_return, expected_returns = _pets_opt_iter(
+        key, iteration_key = jax.random.split(key, 2)
+        mean, var = _pets_opt_iter(
             config,
             dynamics_model,
-            key,
+            iteration_key,
             obs,
             model_indices,
             mean,
             var,
-            best_plan,
-            best_return,
         )
 
     return mean
@@ -155,9 +144,7 @@ def _pets_opt_iter(
     model_indices: jnp.ndarray,
     mean: jnp.ndarray,
     var: jnp.ndarray,
-    best_plan: jnp.ndarray,
-    best_return: jnp.ndarray,
-) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> tuple[jnp.ndarray, jnp.ndarray]:
     """One iteration of the optimizer."""
     key, sampling_key = jax.random.split(key, 2)
     actions = config.sample_fn(mean, var, sampling_key)
@@ -197,17 +184,7 @@ def _pets_opt_iter(
         actions, trajectories, config.reward_model
     )
     chex.assert_shape(expected_returns, (config.n_samples,))
-    mean, var = config.update_fn(actions, expected_returns, mean, var)
-    best_idx = jnp.argmax(expected_returns)
-    best_return = jnp.where(
-        expected_returns[best_idx] >= best_return,
-        expected_returns[best_idx],
-        best_return,
-    )
-    best_plan = jnp.where(
-        expected_returns[best_idx] >= best_return, actions[best_idx], best_plan
-    )
-    return mean, var, best_plan, best_return, expected_returns
+    return config.update_fn(actions, expected_returns, mean, var)
 
 
 @nnx.jit
@@ -237,10 +214,10 @@ def ts_inf(
 
     Parameters
     ----------
-    keys : array, shape (n_samples, n_particles)
+    key : array, shape (n_samples, n_particles)
         Keys for random number generator.
-    model_idx : array, (n_particles,)
-        Each particle will use another base model for sampling.
+    model_idx : array, shape (n_particles,)
+        Index of the base model that each particle uses for sampling.
     acts : array, shape (n_samples, plan_horizon) + action_space.shape
         A sequence of actions to take for each sample of the optimizer.
         Actions at times t:t+T with the horizon T.
@@ -284,7 +261,7 @@ def ts_inf(
         dist = dynamics_model.base_distribution(
             jnp.hstack((obs, act)), model_idx
         )
-        delta_obs = dist.sample(seed=sampling_key)[0]
+        delta_obs = dist.sample(seed=sampling_key)
         obs = obs + delta_obs
         observations.append(obs)
     return jnp.array(observations)
@@ -342,7 +319,7 @@ def create_pets_state(
     activation: str = "swish",
     learning_rate: float = 1e-3,
     weight_decay: float = 1e-3,
-    train_size: float = 0.7,
+    train_size: float = 1.0,
     batch_size: int = 32,
 ):
     model = GaussianMLPEnsemble(
@@ -422,7 +399,8 @@ def train_pets(
     plan_horizon
         Planning horizon: number of time steps to predict with dynamics model.
     n_particles
-        Number of particles to compute the expected returns.
+        Number of particles to compute the expected returns. Particle i
+        samples from base model i modulo the number of base models.
     n_samples
         Number of action samples per time step.
     n_opt_iter, optional
@@ -431,7 +409,7 @@ def train_pets(
         Initialize optimizer in each step with previous plan shifted by one
         time step.
     seed, optional
-        Seed for random number generators in Jax and NumPy.
+        Seed for the JAX keys, the environment and its action space.
     buffer_size, optional
         Size of dataset for training of dynamics model.
     total_timesteps, optional
@@ -440,13 +418,15 @@ def train_pets(
         Learning starts after this number of random steps was taken in the
         environment. Should correspond to the expected number of steps in one
         episode.
-    learning_start_gradient_steps
-        Number of gradient steps used after learning_starts steps.
+    learning_starts_gradient_steps, optional
+        Number of epochs to train the dynamics model after learning_starts
+        steps.
     n_steps_per_iteration
         Number of steps to take in the environment before we refine the model.
         Should correspond to the expected number of steps in one episode.
     gradient_steps, optional
-        Number of gradient steps during one training phase.
+        Number of epochs to train the dynamics model in each later training
+        phase.
     replay_buffer : ReplayBuffer
         Replay buffer.
     logger : logger.LoggerBase, optional
@@ -461,7 +441,7 @@ def train_pets(
         MPC config.
     mpc_state : PETSMPCState
         MPC state.
-    optimizer_fn : callable
+    mpc_optimize_fn : callable
         PETS action optimizer.
     replay_buffer : ReplayBuffer
         Replay buffer.
@@ -508,12 +488,11 @@ def train_pets(
     episode-driven training to step-driven training so that you can specify
     an initial number of random steps (`learning_starts`), a total number of
     steps (`total_timesteps`), and a number of steps that will be recorded
-    before the dynamics model is trained for an epoch
-    (`n_steps_per_iteration`).
+    before the dynamics model is trained again (`n_steps_per_iteration`).
 
-    In addition, the number of gradient steps to train the initial model
-    (`learning_start_gradient_steps`) and to train the model in each iteration
-    (`gradient_steps`) can be specified separately.
+    In addition, the number of epochs to train the initial model
+    (`learning_starts_gradient_steps`) and to train the model in each
+    iteration (`gradient_steps`) can be specified separately.
 
     The model-predictive controller can be configured to not initialize with
     the last solution (`init_with_previous_plan=False`) if desired.
@@ -527,8 +506,7 @@ def train_pets(
            (NeurIPS'18). Curran Associates Inc., Red Hook, NY, USA, 4759–4770.
            https://papers.nips.cc/paper_files/paper/2018/hash/3de568f8597b94bda53149c7d7f5958c-Abstract.html
     """
-    rng = np.random.default_rng(seed)
-    key = jax.random.key(seed)
+    key, mpc_key = jax.random.split(jax.random.key(seed), 2)
 
     assert isinstance(env.action_space, gym.spaces.Box), (
         "only continuous action space is supported"
@@ -565,7 +543,7 @@ def train_pets(
     mpc_state = PETSMPCState(
         dynamics_model=dynamics_model.model,
         prev_plan=PETSMPCState.initial_plan(mpc_config),
-        key=jax.random.key(seed),
+        key=mpc_key,
     )
     try:
         mpc_optimize_fn = nnx.jit(partial(_pets_optimize, mpc_config))
@@ -597,12 +575,15 @@ def train_pets(
             t >= learning_starts
             and (t - learning_starts) % n_steps_per_iteration == 0
         ):
-            D_obs, D_acts, _, D_next_obs, _ = replay_buffer.sample_batch(
-                len(replay_buffer), rng
-            )
+            n_transitions = len(replay_buffer)
             key, train_key = jax.random.split(key)
             dynamics_model_loss = update_dynamics_model(
-                dynamics_model, D_obs, D_acts, D_next_obs, train_key, n_epochs
+                dynamics_model,
+                replay_buffer.buffer["observation"][:n_transitions],
+                replay_buffer.buffer["action"][:n_transitions],
+                replay_buffer.buffer["next_observation"][:n_transitions],
+                train_key,
+                n_epochs,
             )
             n_epochs = gradient_steps
             if logger is not None:
@@ -639,8 +620,8 @@ def train_pets(
             steps_per_episode = 0
             obs, _ = env.reset()
             mpc_state.prev_plan = PETSMPCState.initial_plan(mpc_config)
-
-        obs = next_obs
+        else:
+            obs = next_obs
 
     return namedtuple(
         "PETSResult",
@@ -696,8 +677,8 @@ def update_dynamics_model(
 
     Parameters
     ----------
-    dynamics_model : GaussianMLPEnsemble
-        Dynamics model to train.
+    dynamics_model : EnsembleTrainState
+        Dynamics model to train with its optimizer.
 
     observations : array-like, shape (n_samples, n_observation_features)
         Observations.

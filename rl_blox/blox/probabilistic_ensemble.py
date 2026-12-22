@@ -21,6 +21,10 @@ def constrained_param(
 class GaussianMLPEnsemble(nnx.Module):
     """Ensemble of Gaussian MLPs.
 
+    The ensemble standardizes its inputs with ``input_mean`` and
+    ``input_std``, which :func:`train_ensemble` sets to the mean and standard
+    deviation of its training inputs.
+
     Parameters
     ----------
     n_ensemble
@@ -58,6 +62,8 @@ class GaussianMLPEnsemble(nnx.Module):
     ensemble: GaussianMLP
     n_ensemble: int
     n_outputs: int
+    input_mean: nnx.Variable[jnp.ndarray]
+    input_std: nnx.Variable[jnp.ndarray]
 
     def __init__(
         self,
@@ -86,17 +92,8 @@ class GaussianMLPEnsemble(nnx.Module):
 
         self.ensemble = make_model(rngs)
 
-        # TODO move safe_log_var to nnx.Module
-        def safe_log_var(log_var, min_log_var, max_log_var):
-            log_var = max_log_var - nnx.softplus(max_log_var - log_var)
-            log_var = min_log_var + nnx.softplus(log_var - min_log_var)
-            return log_var
-
-        self._safe_log_var_i = nnx.vmap(safe_log_var, in_axes=(0, None, None))
-        self._safe_log_var = nnx.vmap(
-            self._safe_log_var_i,
-            in_axes=(0, None, None),
-        )
+        self.input_mean = nnx.Variable(jnp.zeros(n_features))
+        self.input_std = nnx.Variable(jnp.ones(n_features))
 
         self.raw_min_log_var = nnx.Param(jnp.zeros(self.n_outputs))
         self.raw_max_log_var = nnx.Param(jnp.zeros(self.n_outputs))
@@ -117,7 +114,16 @@ class GaussianMLPEnsemble(nnx.Module):
     def max_log_var(self):
         return constrained_param(self.raw_max_log_var.value, -4.0, 5.0)
 
+    def _standardize(self, x: jnp.ndarray) -> jnp.ndarray:
+        return (x - self.input_mean[...]) / self.input_std[...]
+
+    def _safe_log_var(self, log_var: jnp.ndarray) -> jnp.ndarray:
+        """Softly clamp log variances of shape (..., n_outputs)."""
+        log_var = self.max_log_var - nnx.softplus(self.max_log_var - log_var)
+        return self.min_log_var + nnx.softplus(log_var - self.min_log_var)
+
     def __call__(self, x: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
+        x = self._standardize(x)
         if x.ndim == 2:
             means, log_vars = self._forward_ensemble(self.ensemble, x)
         elif x.ndim == 3:
@@ -125,9 +131,7 @@ class GaussianMLPEnsemble(nnx.Module):
         else:
             raise ValueError(f"{x.shape=}")
 
-        log_vars = self._safe_log_var(
-            log_vars, self.min_log_var, self.max_log_var
-        )
+        log_vars = self._safe_log_var(log_vars)
 
         return means, log_vars
 
@@ -150,11 +154,11 @@ class GaussianMLPEnsemble(nnx.Module):
             epistemic variance is the variance of the individual means of the
             ensemble.
         """
-        means, log_vars = self._forward_ensemble(self.ensemble, x)
-
-        log_vars = self._safe_log_var(
-            log_vars, self.min_log_var, self.max_log_var
+        means, log_vars = self._forward_ensemble(
+            self.ensemble, self._standardize(x)
         )
+
+        log_vars = self._safe_log_var(log_vars)
 
         mean = jnp.mean(means, axis=0)
         aleatoric_var = jnp.mean(jnp.exp(log_vars), axis=0)
@@ -183,10 +187,8 @@ class GaussianMLPEnsemble(nnx.Module):
         graphdef, state = nnx.split(self.ensemble)
         state_i = jax.tree.map(lambda x: x[i], state)
         base_model = nnx.merge(graphdef, state_i)
-        mean_i, log_var_i = base_model(x)
-        log_var_i = self._safe_log_var(
-            log_var_i, self.min_log_var, self.max_log_var
-        )
+        mean_i, log_var_i = base_model(self._standardize(x))
+        log_var_i = self._safe_log_var(log_var_i)
         return mean_i, jnp.exp(log_var_i)
 
     def base_distribution(
@@ -196,7 +198,7 @@ class GaussianMLPEnsemble(nnx.Module):
 
         Parameters
         ----------
-        x : array, shape (n_samples, n_features)
+        x : array, shape (n_samples, n_features) or (n_features,)
             Inputs.
 
         i : int
@@ -204,16 +206,15 @@ class GaussianMLPEnsemble(nnx.Module):
 
         Returns
         -------
-        distribution : distrax.MultivariateNormalDiag
-            Predicted distribution.
+        distribution : MultivariateNormalDiag
+            Predicted distribution with one variance per output. Its batch
+            shape is (n_samples,) for 2-D inputs and () for 1-D inputs.
         """
         graphdef, state = nnx.split(self.ensemble)
         state_i = jax.tree.map(lambda x: x[i], state)
         base_model = nnx.merge(graphdef, state_i)
-        mean_i, log_var_i = base_model(x)
-        log_var_i = self._safe_log_var_i(
-            log_var_i, self.min_log_var, self.max_log_var
-        )
+        mean_i, log_var_i = base_model(self._standardize(x))
+        log_var_i = self._safe_log_var(log_var_i)
         std_i = jnp.exp(0.5 * log_var_i)
         return dist.MultivariateNormalDiag(loc=mean_i, scale_diag=std_i)
 
@@ -298,7 +299,7 @@ def bootstrap(
     Returns
     -------
     indices : array, shape (n_ensemble, n_bootstrapped)
-        Indices of
+        Indices of the training samples of each model.
     """
     n_bootstrapped = int(train_size * n_samples)
     return jax.random.choice(
@@ -395,6 +396,8 @@ def train_ensemble(
         Probabilistic ensemble.
     optimizer
         Optimization algorithm.
+    train_size
+        Fraction of the training set size to be sampled for each model.
     X
         Feature matrix.
     Y
@@ -413,9 +416,19 @@ def train_ensemble(
     -------
     loss
         Measured in last epoch.
+
+    Notes
+    -----
+    Before training, the input statistics of the model are set to the mean
+    and standard deviation of X. The standard deviation of a feature that is
+    constant in X is set to 1.
     """
     assert batch_size > 0
     assert n_epochs > 0
+
+    constant = jnp.ptp(X, axis=0) == 0.0
+    model.input_mean[...] = jnp.mean(X, axis=0)
+    model.input_std[...] = jnp.where(constant, 1.0, jnp.std(X, axis=0))
 
     key, bootstrap_key = jax.random.split(key, 2)
     n_samples = len(X)
@@ -427,7 +440,7 @@ def train_ensemble(
     for t in range(1, n_epochs + 1):
         key, shuffle_key = jax.random.split(key, 2)
         shuffled_indices = jax.random.permutation(
-            key, bootstrap_indices, axis=1
+            shuffle_key, bootstrap_indices, axis=1
         )
         remaining = -(bootstrap_indices.shape[1] % batch_size)
         if remaining:
