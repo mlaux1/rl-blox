@@ -28,7 +28,8 @@ classifiers = [
 dependencies = [
     "numpy>=1.26",
     "gymnasium>=1.2.0",
-    "jax>=0.7.1",
+    # flax 0.12.12 cannot be imported with jax 0.12.2
+    "jax>=0.7.1,<0.12.2",
     "optax>=0.2.5",
     "tfp-nightly[jax]>=0.26.0.dev20250819",
     "chex>=0.1.90",
