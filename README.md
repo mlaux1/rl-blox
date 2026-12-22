@@ -194,7 +194,7 @@ policy = sac_result.policy
 
 ## API Documentation
 
-You can build the sphinx documentation with
+With Python 3.13 or newer, you can build the sphinx documentation with
 
 ```bash
 uv sync --group doc
