@@ -2,6 +2,7 @@ import gymnasium as gym
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 from flax import nnx
 
 from rl_blox.algorithm import pets
@@ -134,6 +135,51 @@ def test_pets_optimize_samples_each_iteration_with_a_new_key():
 
     assert len(sampling_keys) == 4
     assert len({key.tobytes() for key in sampling_keys}) == 4
+
+
+@pytest.mark.parametrize(
+    ("n_particles", "particles_per_model"),
+    [(10, [2, 2, 2, 2, 2]), (7, [2, 2, 1, 1, 1])],
+)
+def test_pets_optimize_assigns_the_same_balanced_base_models(
+    monkeypatch, n_particles, particles_per_model
+):
+    model_indices = []
+
+    def recording_ts_inf(key, model_idx, acts, obs, dynamics_model):
+        model_indices.append(np.asarray(model_idx))
+        return ts_inf(key, model_idx, acts, obs, dynamics_model)
+
+    monkeypatch.setattr(pets, "ts_inf", recording_ts_inf)
+    env = gym.make("Pendulum-v1")
+    sample_fn, update_fn = pets._init_mpc_optimizer_cem(env.action_space, 3, 8)
+    env.close()
+    config = pets.PETSMPCConfig(
+        plan_horizon=3,
+        n_particles=n_particles,
+        n_samples=8,
+        n_opt_iter=2,
+        init_with_previous_plan=False,
+        reward_model=pendulum_reward,
+        action_space_shape=(1,),
+        avg_act=jnp.zeros(1),
+        init_var=jnp.ones((3, 1)),
+        sample_fn=sample_fn,
+        update_fn=update_fn,
+    )
+    model = GaussianMLPEnsemble(5, True, 4, 3, [8], "swish", nnx.Rngs(0))
+
+    for seed in range(3):
+        pets._pets_optimize(
+            config, model, jnp.zeros((3, 1)), jax.random.key(seed), jnp.zeros(3)
+        )
+
+    assert len(model_indices) == 6
+    for indices in model_indices:
+        np.testing.assert_array_equal(indices, model_indices[0])
+    np.testing.assert_array_equal(
+        np.bincount(model_indices[0], minlength=5), particles_per_model
+    )
 
 
 def test_train_pets_plans_and_trains_with_different_keys(monkeypatch):

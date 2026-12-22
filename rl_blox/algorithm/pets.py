@@ -118,13 +118,7 @@ def _pets_optimize(
     obs: jnp.ndarray,
 ) -> jnp.ndarray:
     """Optimize plan with PE-TS."""
-    key, bootstrap_key = jax.random.split(key, 2)
-    model_indices = jax.random.randint(
-        bootstrap_key,
-        shape=(config.n_particles,),
-        minval=0,
-        maxval=dynamics_model.n_ensemble,
-    )
+    model_indices = jnp.arange(config.n_particles) % dynamics_model.n_ensemble
 
     var = config.init_var
     for _ in range(config.n_opt_iter):
@@ -405,7 +399,8 @@ def train_pets(
     plan_horizon
         Planning horizon: number of time steps to predict with dynamics model.
     n_particles
-        Number of particles to compute the expected returns.
+        Number of particles to compute the expected returns. Particle i
+        samples from base model i modulo the number of base models.
     n_samples
         Number of action samples per time step.
     n_opt_iter, optional
