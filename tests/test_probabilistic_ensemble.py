@@ -140,3 +140,16 @@ def test_train_ensemble_sets_input_statistics_of_each_training_set():
     train_ensemble(model, optimizer, 1.0, X2, Y, 1, 2, jax.random.key(3))
     np.testing.assert_allclose(model.input_mean[...], [29.0, 19.0, 49.0])
     np.testing.assert_allclose(model.input_std[...], [500.0**0.5, 10.0, 1.0])
+
+
+def test_train_ensemble_sets_the_std_of_constant_features_to_one():
+    model = GaussianMLPEnsemble(3, True, 3, 2, [8], "swish", nnx.Rngs(0))
+    optimizer = nnx.Optimizer(model, optax.adam(1e-3), wrt=nnx.Param)
+    X = jnp.column_stack(
+        (jnp.linspace(0.0, 1.0, 50), jnp.full(50, 0.13), jnp.full(50, -7.1))
+    )
+    Y = jax.random.normal(jax.random.key(1), (50, 2))
+
+    train_ensemble(model, optimizer, 1.0, X, Y, 1, 10, jax.random.key(2))
+
+    np.testing.assert_array_equal(model.input_std[...][1:], [1.0, 1.0])

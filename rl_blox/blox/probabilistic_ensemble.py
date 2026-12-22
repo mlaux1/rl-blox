@@ -420,15 +420,15 @@ def train_ensemble(
     Notes
     -----
     Before training, the input statistics of the model are set to the mean
-    and standard deviation of X. A standard deviation below 1e-12 is set to
-    1.
+    and standard deviation of X. The standard deviation of a feature that is
+    constant in X is set to 1.
     """
     assert batch_size > 0
     assert n_epochs > 0
 
-    input_std = jnp.std(X, axis=0)
+    constant = jnp.ptp(X, axis=0) == 0.0
     model.input_mean[...] = jnp.mean(X, axis=0)
-    model.input_std[...] = jnp.where(input_std < 1e-12, 1.0, input_std)
+    model.input_std[...] = jnp.where(constant, 1.0, jnp.std(X, axis=0))
 
     key, bootstrap_key = jax.random.split(key, 2)
     n_samples = len(X)
