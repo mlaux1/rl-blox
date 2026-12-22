@@ -409,7 +409,7 @@ def train_pets(
         Initialize optimizer in each step with previous plan shifted by one
         time step.
     seed, optional
-        Seed for random number generators in Jax and NumPy.
+        Seed for the JAX keys, the environment and its action space.
     buffer_size, optional
         Size of dataset for training of dynamics model.
     total_timesteps, optional
