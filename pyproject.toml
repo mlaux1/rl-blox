@@ -72,6 +72,10 @@ doc = [
     "numpydoc",
 ]
 
+[tool.uv.dependency-groups]
+# Sphinx for Python 3.12 requires a docutils version with vulnerabilities
+doc = {requires-python = ">=3.13"}
+
 [project.urls]
 Homepage = "https://github.com/mlaux1/rl-blox"
 Issues = "https://github.com/mlaux1/rl-blox/issues"
