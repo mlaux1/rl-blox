@@ -293,8 +293,8 @@ def td7_update_actor(
 def create_td7_state(
     env: gym.Env[gym.spaces.Box, gym.spaces.Box],
     n_embedding_dimensions=256,
-    state_embedding_hidden_nodes: list[int] | tuple[int] = (256,),
-    state_action_embedding_hidden_nodes: list[int] | tuple[int] = (256,),
+    state_embedding_hidden_nodes: list[int] | tuple[int] = (256, 256),
+    state_action_embedding_hidden_nodes: list[int] | tuple[int] = (256, 256),
     embedding_activation: str = "elu",
     embedding_learning_rate: float = 3e-4,
     policy_sa_encoding_nodes: int = 256,

@@ -15,3 +15,20 @@ def test_td7(pendulum_env):
         total_timesteps=10,
         seed=seed,
     )
+
+
+def test_default_sale_encoders_have_two_hidden_layers(pendulum_env):
+    embedding = create_td7_state(pendulum_env, seed=0).embedding
+    n_observations = pendulum_env.observation_space.shape[0]
+    n_actions = pendulum_env.action_space.shape[0]
+
+    for encoder, n_inputs in [
+        (embedding._state_embedding, n_observations),
+        (embedding.state_action_embedding, 256 + n_actions),
+    ]:
+        layers = [*encoder.hidden_layers, encoder.output_layer]
+        assert [layer.kernel.shape for layer in layers] == [
+            (n_inputs, 256),
+            (256, 256),
+            (256, 256),
+        ]
