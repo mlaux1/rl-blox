@@ -560,7 +560,8 @@ def train_td7(
 
     learning_starts : int, optional
         Learning starts after this number of random steps was taken in the
-        environment.
+        environment. With ``use_checkpoints``, the first assessment episode is
+        the first episode without random steps.
 
     replay_buffer : LAP
         Replay buffer.
@@ -777,7 +778,9 @@ def train_td7(
             # only train when not evaluating the checkpoint
             training_steps = 0 if use_checkpoints else 1
 
-            if (termination or truncated) and use_checkpoints:
+            # episodes that begin with random steps do not assess the policy
+            assess_policy = step + 1 - steps_per_episode >= learning_starts
+            if (termination or truncated) and use_checkpoints and assess_policy:
                 update_checkpoint, training_steps = (
                     assess_performance_and_checkpoint(
                         checkpoint_state,

@@ -1,4 +1,5 @@
 import gymnasium as gym
+import pytest
 
 from rl_blox.algorithm.td7 import create_td7_state, train_td7
 from rl_blox.logging.logger import MemoryLogger
@@ -70,3 +71,16 @@ def test_start_with_maximum_number_of_assessment_episodes(pendulum_env):
         steps_before_checkpointing=0,
     )
     assert batches == [(30, 30)]
+
+
+@pytest.mark.parametrize("learning_starts,first_batch", [(10, 20), (11, 30)])
+def test_do_not_assess_episode_with_random_steps(
+    pendulum_env, learning_starts, first_batch
+):
+    batches = _batches_of_training_steps(
+        pendulum_env,
+        episode_length=10,
+        total_timesteps=30,
+        learning_starts=learning_starts,
+    )
+    assert batches[0] == (first_batch, 10)
