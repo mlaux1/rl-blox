@@ -1,4 +1,7 @@
+import gymnasium as gym
+
 from rl_blox.algorithm.td7 import create_td7_state, train_td7
+from rl_blox.logging.logger import MemoryLogger
 
 
 def test_td7(pendulum_env):
@@ -32,3 +35,38 @@ def test_default_sale_encoders_have_two_hidden_layers(pendulum_env):
             (256, 256),
             (256, 256),
         ]
+
+
+def _batches_of_training_steps(env, episode_length, **kwargs):
+    """Train TD7 and return the last step and size of each training batch."""
+    env = gym.wrappers.TimeLimit(env, episode_length)
+    td7_state = create_td7_state(env, seed=0)
+    logger = MemoryLogger()
+    train_td7(
+        env,
+        embedding=td7_state.embedding,
+        embedding_optimizer=td7_state.embedding_optimizer,
+        actor=td7_state.actor,
+        actor_optimizer=td7_state.actor_optimizer,
+        critic=td7_state.critic,
+        critic_optimizer=td7_state.critic_optimizer,
+        seed=0,
+        batch_size=8,
+        logger=logger,
+        progress_bar=False,
+        **kwargs,
+    )
+    steps, sizes = logger.get_stat("training steps", x_key="step")
+    return list(zip(steps, sizes, strict=True))
+
+
+def test_start_with_maximum_number_of_assessment_episodes(pendulum_env):
+    batches = _batches_of_training_steps(
+        pendulum_env,
+        episode_length=10,
+        total_timesteps=30,
+        learning_starts=0,
+        max_episodes_when_checkpointing=3,
+        steps_before_checkpointing=0,
+    )
+    assert batches == [(30, 30)]

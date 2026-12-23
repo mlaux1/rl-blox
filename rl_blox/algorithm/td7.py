@@ -544,7 +544,9 @@ def train_td7(
         Maximum number of assessment episodes when checkpointing.
 
     steps_before_checkpointing : int, optional
-        Number of training epochs before checkpointing.
+        Number of training epochs before the maximum number of assessment
+        episodes is increased from 1 to ``max_episodes_when_checkpointing``.
+        If it is 0, training starts with ``max_episodes_when_checkpointing``.
 
     reset_weight : float, optional
         Reset weight for best minimum return when checkpointing starts. When
@@ -742,6 +744,10 @@ def train_td7(
 
     value_clipping_state = ValueClippingState()
     checkpoint_state = CheckpointState()
+    if steps_before_checkpointing == 0:
+        checkpoint_state.max_episodes_before_update = (
+            max_episodes_when_checkpointing
+        )
 
     if bar is None:
         bar = trange(global_step, total_timesteps, disable=not progress_bar)

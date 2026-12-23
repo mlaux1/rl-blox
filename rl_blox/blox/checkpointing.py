@@ -60,7 +60,9 @@ def assess_performance_and_checkpoint(
 
     steps_before_checkpointing : int
         Configuration: number of training epochs before checkpointing with
-        ``max_episodes_when_checkpointing`` episodes starts.
+        ``max_episodes_when_checkpointing`` episodes starts. Has to be
+        positive. To start with ``max_episodes_when_checkpointing`` episodes,
+        set ``max_episodes_before_update`` in ``checkpoint_state``.
 
     Returns
     -------
