@@ -70,15 +70,12 @@ while True:
     obs, _ = env.reset()
     while not done:
         obs = jnp.asarray(obs)
-        zs = result.fixed_embedding.state_embedding(obs)
-        action = result.actor(obs, zs=zs)
+        action = result.policy(obs)
         next_obs, reward, termination, truncation, infos = env.step(
             np.asarray(action)
         )
         done = termination or truncation
-        zsa = result.fixed_embedding.state_action_embedding(
-            jnp.concatenate((zs, action), axis=-1)
-        )
+        zsa, zs = result.fixed_embedding(obs, action)
         q_value = result.critic(jnp.concatenate((obs, action)), zs=zs, zsa=zsa)
         if verbose:
             print(f"{q_value=}")

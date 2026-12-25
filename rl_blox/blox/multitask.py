@@ -32,6 +32,11 @@ BACKBONE_STATE = (
     "policy_with_encoder_target",
     "entropy_control",
     "reward_scales",
+    "fixed_embedding",
+    "fixed_embedding_target",
+    "value_clipping_state",
+    "checkpoint",
+    "checkpoint_state",
 )
 """Arguments of backbone algorithms that are created anew if not passed."""
 
@@ -61,18 +66,24 @@ def warn_if_state_not_bound(
     -----
     UserWarning
         If an argument from :data:`BACKBONE_STATE` that the backbone accepts
-        is not bound to ``train_st``.
+        is not bound to ``train_st``. Checkpoints do not have to be bound with
+        ``use_checkpoints=False``.
     """
     if not isinstance(train_st, partial):
         return
 
     accepted = inspect.signature(train_st.func).parameters
+    unused = []
+    if replay_buffer_passed:
+        unused.append("replay_buffer")
+    if not train_st.keywords.get("use_checkpoints", True):
+        unused.extend(["checkpoint", "checkpoint_state"])
     unbound = [
         name
         for name in BACKBONE_STATE
         if name in accepted
         and train_st.keywords.get(name) is None
-        and not (name == "replay_buffer" and replay_buffer_passed)
+        and name not in unused
     ]
     if unbound:
         warnings.warn(

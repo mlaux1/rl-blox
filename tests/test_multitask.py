@@ -15,6 +15,7 @@ from numpy.testing import assert_array_equal
 from rl_blox.algorithm.ddqn import train_ddqn
 from rl_blox.algorithm.mrq import train_mrq
 from rl_blox.algorithm.sac import EntropyControl, create_sac_state, train_sac
+from rl_blox.algorithm.td7 import train_td7
 from rl_blox.blox.function_approximator.mlp import MLP
 from rl_blox.blox.multitask import (
     DiscreteTaskSet,
@@ -163,6 +164,29 @@ def test_warn_if_state_not_bound_accepts_replay_buffer_from_scheduler():
 def test_warn_if_state_not_bound_checks_mrq_reward_scales():
     with pytest.warns(UserWarning, match="reward_scales"):
         warn_if_state_not_bound(partial(train_mrq))
+
+
+def test_warn_if_state_not_bound_checks_td7_state():
+    train_st = partial(
+        train_td7,
+        actor_target=object(),
+        critic_target=object(),
+        fixed_embedding=object(),
+        fixed_embedding_target=object(),
+    )
+
+    with pytest.warns(
+        UserWarning, match="value_clipping_state, checkpoint, checkpoint_state"
+    ):
+        warn_if_state_not_bound(train_st, replay_buffer_passed=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warn_if_state_not_bound(
+            partial(
+                train_st, value_clipping_state=object(), use_checkpoints=False
+            ),
+            replay_buffer_passed=True,
+        )
 
 
 def test_round_robin_selector_starts_with_first_task():

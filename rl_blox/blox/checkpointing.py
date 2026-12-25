@@ -15,13 +15,14 @@ class CheckpointState:
     """Minimum return observed for current actor."""
     best_min_return: float = -1e8
     """Best minimum return observed for any previous actor."""
+    epoch: int = 0
+    """Number of training epochs so far. Has to be updated by the caller."""
 
 
 def assess_performance_and_checkpoint(
     checkpoint_state: CheckpointState,
     steps_per_episode: int,
     episode_return: float,
-    epoch: int,
     reset_weight: float,
     max_episodes_when_checkpointing: int,
     steps_before_checkpointing: int,
@@ -41,9 +42,6 @@ def assess_performance_and_checkpoint(
 
     episode_return : float
         Return of the previous episode that just finished.
-
-    epoch : int
-        Training epoch counter.
 
     reset_weight : float
         When ``steps_before_checkpointing`` training epochs were reached, the
@@ -120,20 +118,21 @@ def assess_performance_and_checkpoint(
     .. code-block:: python
 
         if terminated or truncated:  # episode done
-            update_checkpoint, training_steps = maybe_train_and_checkpoint(
-                checkpoint_state,
-                steps_per_episode,  # number of steps in the last episode
-                episode_return,  # accumulated reward of the last episode
-                epoch,
-                reset_weight,
-                max_episodes_when_checkpointing,
-                steps_before_checkpointing,
+            update_checkpoint, training_steps = (
+                assess_performance_and_checkpoint(
+                    checkpoint_state,
+                    steps_per_episode,  # number of steps in the last episode
+                    episode_return,  # accumulated reward of the last episode
+                    reset_weight,
+                    max_episodes_when_checkpointing,
+                    steps_before_checkpointing,
+                )
             )
             if update_checkpoint:
                 update_actor_checkpoint(...)
             for _ in range(training_steps):
                 train(...)
-                epoch += 1
+                checkpoint_state.epoch += 1
     """
     checkpoint_state.episodes_since_udpate += 1
     checkpoint_state.timesteps_since_upate += steps_per_episode
@@ -161,9 +160,9 @@ def assess_performance_and_checkpoint(
     if training_steps > 0:
         # Switch to full checkpointing.
         if (
-            epoch
+            checkpoint_state.epoch
             < steps_before_checkpointing
-            <= epoch + checkpoint_state.timesteps_since_upate
+            <= checkpoint_state.epoch + checkpoint_state.timesteps_since_upate
         ):
             checkpoint_state.best_min_return *= reset_weight
             checkpoint_state.max_episodes_before_update = (

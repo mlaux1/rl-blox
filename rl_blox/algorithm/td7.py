@@ -33,6 +33,29 @@ from .td3 import make_sample_target_actions
 
 @dataclasses.dataclass
 class ValueClippingState:
+    """Range to which TD7 clips the values of the target critic.
+
+    :func:`train_td7` tracks the range of the critic's targets and uses it for
+    clipping from the next update of the target networks on. Pass the same
+    instance to every call of :func:`train_td7` to keep the range across calls.
+
+    Parameters
+    ----------
+    min_value : float, optional
+        Minimum target value observed so far.
+
+    max_value : float, optional
+        Maximum target value observed so far.
+
+    min_target_value : float, optional
+        Lower bound of the clipping range, i.e., the minimum target value at
+        the last update of the target networks.
+
+    max_target_value : float, optional
+        Upper bound of the clipping range, i.e., the maximum target value at
+        the last update of the target networks.
+    """
+
     min_value: float = 1e8
     max_value: float = -1e8
     min_target_value: float = 0.0
@@ -434,21 +457,30 @@ def train_td7(
     replay_buffer: LAP | None = None,
     actor_target: ActorSALE | None = None,
     critic_target: ContinuousClippedDoubleQNet | None = None,
+    fixed_embedding: SALE | None = None,
+    fixed_embedding_target: SALE | None = None,
+    value_clipping_state: ValueClippingState | None = None,
+    checkpoint: DeterministicSALEPolicy | None = None,
+    checkpoint_state: CheckpointState | None = None,
     logger: LoggerBase | None = None,
     global_step: int = 0,
     progress_bar: bool = True,
     bar: tqdm = None,
 ) -> tuple[
-    nnx.Module,
-    nnx.Module,
-    nnx.Module,
+    DeterministicSALEPolicy,
+    SALE,
+    SALE,
+    SALE,
     nnx.Optimizer,
-    nnx.Module,
-    nnx.Module,
+    ActorSALE,
+    ActorSALE,
     nnx.Optimizer,
-    nnx.Module,
-    nnx.Module,
+    ContinuousClippedDoubleQNet,
+    ContinuousClippedDoubleQNet,
     nnx.Optimizer,
+    ValueClippingState,
+    DeterministicSALEPolicy | None,
+    CheckpointState,
     LAP,
     int,
 ]:
@@ -538,7 +570,8 @@ def train_td7(
 
     use_checkpoints : bool, optional
         Checkpoint policy networks and delay training steps for policy
-        assessment.
+        assessment. Should be disabled for multi-task training, because
+        returns obtained in different tasks are not comparable.
 
     max_episodes_when_checkpointing : int, optional
         Maximum number of assessment episodes when checkpointing.
@@ -574,6 +607,26 @@ def train_td7(
         Target network. Only has to be set if we want to continue training
         from an old state.
 
+    fixed_embedding : SALE, optional
+        Fixed embedding used by actor and critic. Only has to be set if we want
+        to continue training from an old state.
+
+    fixed_embedding_target : SALE, optional
+        Target network for fixed embedding. Only has to be set if we want to
+        continue training from an old state.
+
+    value_clipping_state : ValueClippingState, optional
+        Range of the critic's targets. Only has to be set if we want to
+        continue training from an old state.
+
+    checkpoint : DeterministicSALEPolicy, optional
+        Checkpoint of the policy. Only has to be set if we want to continue
+        training with checkpoints from an old state.
+
+    checkpoint_state : CheckpointState, optional
+        State of checkpoint monitoring. Only has to be set if we want to
+        continue training with checkpoints from an old state.
+
     logger : LoggerBase, optional
         Experiment logger.
 
@@ -588,12 +641,15 @@ def train_td7(
 
     Returns
     -------
+    policy : DeterministicSALEPolicy
+        Policy for evaluation. The last checkpoint if checkpoints are used,
+        otherwise the final actor with its fixed embedding.
+
     embedding : SALE
         State-action learned embedding.
 
     fixed_embedding : SALE
-        Fixed state-action learned embedding or, if checkpointing is activated,
-        last checkpoint.
+        Fixed state-action learned embedding used by actor and critic.
 
     fixed_embedding_target : SALE
         Target network for fixed embedding.
@@ -601,14 +657,14 @@ def train_td7(
     embedding_optimizer : nnx.Optimizer
         Optimizer for embedding.
 
-    actor : nnx.Module
-        Final actor or, if checkpointing is activated, last checkpoint.
+    actor : ActorSALE
+        Final actor.
 
-    actor_target : nnx.Module
+    actor_target : ActorSALE
         Target actor.
 
-    policy_optimizer : nnx.Optimizer
-        Actor optimizer.
+    actor_optimizer : nnx.Optimizer
+        Optimizer for actor.
 
     critic : ContinuousClippedDoubleQNet
         Final critic.
@@ -618,6 +674,15 @@ def train_td7(
 
     critic_optimizer : nnx.Optimizer
         Optimizer for critic.
+
+    value_clipping_state : ValueClippingState
+        Range of the critic's targets.
+
+    checkpoint : DeterministicSALEPolicy or None
+        Last checkpoint of the policy. None if checkpoints are not used.
+
+    checkpoint_state : CheckpointState
+        State of checkpoint monitoring.
 
     replay_buffer : LAP
         Replay buffer.
@@ -656,6 +721,7 @@ def train_td7(
       before next actor update
     * ``min_return`` - minimum return observed for current actor
     * ``best_min_return`` - best minimum return observed for any previous actor
+    * ``epoch`` - number of training steps before the current batch update
 
     Checkpointing
 
@@ -688,8 +754,6 @@ def train_td7(
     if replay_buffer is None:
         replay_buffer = LAP(buffer_size)
 
-    epoch = max(0, global_step - learning_starts)
-
     episode_idx = 0
     if logger is not None:
         logger.start_new_episode()
@@ -702,8 +766,10 @@ def train_td7(
     if critic_target is None:
         critic_target = nnx.clone(critic)
 
-    fixed_embedding = nnx.clone(embedding)
-    fixed_embedding_target = nnx.clone(embedding)
+    if fixed_embedding is None:
+        fixed_embedding = nnx.clone(embedding)
+    if fixed_embedding_target is None:
+        fixed_embedding_target = nnx.clone(embedding)
 
     policy = DeterministicSALEPolicy(fixed_embedding, actor)
     policy_target = DeterministicSALEPolicy(
@@ -736,19 +802,18 @@ def train_td7(
         td7_update_actor, policy, actor_optimizer, critic
     )
 
-    if use_checkpoints:
-        actor_checkpoint = nnx.clone(actor)
-        fixed_embedding_checkpoint = nnx.clone(embedding)
-        checkpoint = DeterministicSALEPolicy(
-            fixed_embedding_checkpoint, actor_checkpoint
+    if use_checkpoints and checkpoint is None:
+        checkpoint = nnx.clone(policy)
+    if value_clipping_state is None:
+        value_clipping_state = ValueClippingState()
+    if checkpoint_state is None:
+        checkpoint_state = CheckpointState(
+            epoch=max(0, global_step - learning_starts)
         )
-
-    value_clipping_state = ValueClippingState()
-    checkpoint_state = CheckpointState()
-    if steps_before_checkpointing == 0:
-        checkpoint_state.max_episodes_before_update = (
-            max_episodes_when_checkpointing
-        )
+        if steps_before_checkpointing == 0:
+            checkpoint_state.max_episodes_before_update = (
+                max_episodes_when_checkpointing
+            )
 
     if bar is None:
         bar = trange(global_step, total_timesteps, disable=not progress_bar)
@@ -786,7 +851,6 @@ def train_td7(
                         checkpoint_state,
                         steps_per_episode,
                         accumulated_reward,
-                        epoch,
                         reset_weight,
                         max_episodes_when_checkpointing,
                         steps_before_checkpointing,
@@ -810,7 +874,7 @@ def train_td7(
                     "training steps", training_steps, step=step + 1
                 )
             for delayed_train_step_idx in range(1, training_steps + 1):
-                epoch += 1
+                checkpoint_state.epoch += 1
                 key, sampling_key = jax.random.split(key, 2)
                 metrics, epochs = _train_step(
                     sample_next_actions,
@@ -824,7 +888,7 @@ def train_td7(
                     policy_target,
                     value_clipping_state,
                     replay_buffer,
-                    epoch,
+                    checkpoint_state.epoch,
                     sampling_key,
                     rng,
                     batch_size,
@@ -866,6 +930,7 @@ def train_td7(
     return namedtuple(
         "TD7Result",
         [
+            "policy",
             "embedding",
             "fixed_embedding",
             "fixed_embedding_target",
@@ -876,20 +941,27 @@ def train_td7(
             "critic",
             "critic_target",
             "critic_optimizer",
+            "value_clipping_state",
+            "checkpoint",
+            "checkpoint_state",
             "replay_buffer",
             "global_step",
         ],
     )(
+        checkpoint if use_checkpoints else policy,
         embedding,
-        checkpoint.embedding if use_checkpoints else policy.embedding,
-        policy_target.embedding,
+        fixed_embedding,
+        fixed_embedding_target,
         embedding_optimizer,
-        checkpoint.actor if use_checkpoints else policy.actor,
-        policy_target.actor,
+        actor,
+        actor_target,
         actor_optimizer,
         critic,
         critic_target,
         critic_optimizer,
+        value_clipping_state,
+        checkpoint,
+        checkpoint_state,
         replay_buffer,
         step,
     )
