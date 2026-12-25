@@ -15,8 +15,11 @@ from rl_blox.algorithm.mrq import (
 from rl_blox.algorithm.sac import EntropyControl, create_sac_state, train_sac
 from rl_blox.algorithm.smt import train_smt
 from rl_blox.algorithm.td3 import create_td3_state, train_td3
-from rl_blox.algorithm.td7 import create_td7_state, train_td7
-from rl_blox.blox.embedding.sale import DeterministicSALEPolicy
+from rl_blox.algorithm.td7 import (
+    ValueClippingState,
+    create_td7_state,
+    train_td7,
+)
 from rl_blox.blox.multitask import DiscreteTaskSet
 from rl_blox.blox.replay_buffer import (
     LAP,
@@ -27,10 +30,6 @@ from rl_blox.blox.replay_buffer import (
 from rl_blox.logging.logger import AIMLogger
 
 env_name = "Pendulum-v1"
-
-
-def td7_policy(result):
-    return DeterministicSALEPolicy(result.embedding, result.actor)
 
 
 def make_reset(create_state, state, targets):
@@ -137,6 +136,9 @@ elif backbone == "TD7":
     state = create_td7_state(env, seed=seed)
     actor_target = nnx.clone(state.actor)
     critic_target = nnx.clone(state.critic)
+    fixed_embedding = nnx.clone(state.embedding)
+    fixed_embedding_target = nnx.clone(state.embedding)
+    value_clipping_state = ValueClippingState()
     replay_buffer = MultiTaskReplayBuffer(
         LAP(buffer_size=100_000),
         len(train_set),
@@ -152,14 +154,28 @@ elif backbone == "TD7":
         critic_optimizer=state.critic_optimizer,
         critic_target=critic_target,
         actor_target=actor_target,
+        fixed_embedding=fixed_embedding,
+        fixed_embedding_target=fixed_embedding_target,
+        value_clipping_state=value_clipping_state,
+        use_checkpoints=False,
         learning_starts=1_000,
     )
-    get_policy = td7_policy
-    reset_st = make_reset(
+    reset_networks = make_reset(
         create_td7_state,
         state,
-        [(actor_target, "actor"), (critic_target, "critic")],
+        [
+            (actor_target, "actor"),
+            (critic_target, "critic"),
+            (fixed_embedding, "embedding"),
+            (fixed_embedding_target, "embedding"),
+        ],
     )
+
+    def reset_td7(seed):
+        reset_networks(seed)
+        value_clipping_state.__init__()
+
+    reset_st = reset_td7
 elif backbone == "MR.Q":
     state = create_mrq_state(env, seed=seed)
     q_target = nnx.clone(state.q)
@@ -243,8 +259,6 @@ result = train_smt(
 result_st = result.result
 if backbone == "MR.Q":
     policy = result_st.policy_with_encoder
-elif backbone == "TD7":
-    policy = DeterministicSALEPolicy(result_st.embedding, result_st.actor)
 else:
     policy = result_st.policy
 
@@ -272,7 +286,7 @@ for task_id in range(len(test_set)):
                 )
                 q_value = result_st.q(zsa)
             elif backbone == "TD7":
-                zsa, zs = result_st.embedding(
+                zsa, zs = result_st.fixed_embedding(
                     jnp.asarray(obs),
                     jnp.asarray(action),
                 )

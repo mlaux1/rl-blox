@@ -210,7 +210,7 @@ def train_t3s(
         Maps the result of ``train_st`` to the evaluated policy, an
         ``nnx.Module`` that maps an observation to an action, see
         :func:`~rl_blox.blox.multitask.act`. The default returns the field
-        ``policy`` (SAC, DDPG, TD3).
+        ``policy`` (SAC, DDPG, TD3, TD7).
 
     episodes_per_task : int, optional
         Number of episodes per task selection.
