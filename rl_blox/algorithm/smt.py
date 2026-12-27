@@ -141,7 +141,7 @@ def train_smt(
         method ``sample_and_log_prob(observation, key)`` are sampled, all
         others are treated as deterministic, see
         :func:`~rl_blox.blox.multitask.evaluate_tasks`. The default returns
-        the field ``policy`` (SAC, DDPG, TD3).
+        the field ``policy`` (SAC, DDPG, TD3, TD7).
 
     reset_st : callable, optional
         Reinitializes the backbone's networks after each evaluation in the

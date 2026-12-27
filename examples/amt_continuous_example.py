@@ -14,8 +14,11 @@ from rl_blox.algorithm.mrq import (
 )
 from rl_blox.algorithm.sac import EntropyControl, create_sac_state, train_sac
 from rl_blox.algorithm.td3 import create_td3_state, train_td3
-from rl_blox.algorithm.td7 import create_td7_state, train_td7
-from rl_blox.blox.embedding.sale import DeterministicSALEPolicy
+from rl_blox.algorithm.td7 import (
+    ValueClippingState,
+    create_td7_state,
+    train_td7,
+)
 from rl_blox.blox.multitask import DiscreteTaskSet
 from rl_blox.blox.replay_buffer import (
     LAP,
@@ -95,6 +98,9 @@ elif backbone == "TD7":
     state = create_td7_state(env, seed=seed)
     actor_target = nnx.clone(state.actor)
     critic_target = nnx.clone(state.critic)
+    fixed_embedding = nnx.clone(state.embedding)
+    fixed_embedding_target = nnx.clone(state.embedding)
+    value_clipping_state = ValueClippingState()
     replay_buffer = MultiTaskReplayBuffer(
         LAP(buffer_size=100_000),
         len(train_set),
@@ -110,6 +116,10 @@ elif backbone == "TD7":
         critic_optimizer=state.critic_optimizer,
         critic_target=critic_target,
         actor_target=actor_target,
+        fixed_embedding=fixed_embedding,
+        fixed_embedding_target=fixed_embedding_target,
+        value_clipping_state=value_clipping_state,
+        use_checkpoints=False,
     )
 elif backbone == "MR.Q":
     state = create_mrq_state(env, seed=seed)
@@ -173,8 +183,6 @@ result = train_active_mt(
 result_st = result.result
 if backbone == "MR.Q":
     policy = result_st.policy_with_encoder
-elif backbone == "TD7":
-    policy = DeterministicSALEPolicy(result_st.embedding, result_st.actor)
 else:
     policy = result_st.policy
 
@@ -202,7 +210,7 @@ for task_id in range(len(test_set)):
                 )
                 q_value = result_st.q(zsa)
             elif backbone == "TD7":
-                zsa, zs = result_st.embedding(
+                zsa, zs = result_st.fixed_embedding(
                     jnp.asarray(obs),
                     jnp.asarray(action),
                 )
