@@ -624,8 +624,9 @@ def train_td7(
         training with checkpoints from an old state.
 
     checkpoint_state : CheckpointState, optional
-        State of checkpoint monitoring. Only has to be set if we want to
-        continue training with checkpoints from an old state.
+        State of checkpoint monitoring. It also counts the training steps, on
+        which the delayed updates depend, with and without checkpoints. Only
+        has to be set if we want to continue training from an old state.
 
     logger : LoggerBase, optional
         Experiment logger.
@@ -679,10 +680,11 @@ def train_td7(
         Range of the critic's targets.
 
     checkpoint : DeterministicSALEPolicy or None
-        Last checkpoint of the policy. None if checkpoints are not used.
+        Last checkpoint of the policy. Without checkpoints, the argument
+        ``checkpoint`` is returned unchanged.
 
     checkpoint_state : CheckpointState
-        State of checkpoint monitoring.
+        State of checkpoint monitoring and number of training steps.
 
     replay_buffer : LAP
         Replay buffer.
@@ -810,10 +812,10 @@ def train_td7(
         checkpoint_state = CheckpointState(
             epoch=max(0, global_step - learning_starts)
         )
-        if steps_before_checkpointing == 0:
-            checkpoint_state.max_episodes_before_update = (
-                max_episodes_when_checkpointing
-            )
+    if steps_before_checkpointing == 0:
+        checkpoint_state.max_episodes_before_update = (
+            max_episodes_when_checkpointing
+        )
 
     if bar is None:
         bar = trange(global_step, total_timesteps, disable=not progress_bar)

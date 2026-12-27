@@ -19,6 +19,7 @@ from rl_blox.algorithm.td7 import (
     create_td7_state,
     train_td7,
 )
+from rl_blox.blox.checkpointing import CheckpointState
 from rl_blox.blox.multitask import DiscreteTaskSet
 from rl_blox.blox.replay_buffer import (
     LAP,
@@ -101,6 +102,7 @@ elif backbone == "TD7":
     fixed_embedding = nnx.clone(state.embedding)
     fixed_embedding_target = nnx.clone(state.embedding)
     value_clipping_state = ValueClippingState()
+    checkpoint_state = CheckpointState()
     replay_buffer = MultiTaskReplayBuffer(
         LAP(buffer_size=100_000),
         len(train_set),
@@ -119,6 +121,7 @@ elif backbone == "TD7":
         fixed_embedding=fixed_embedding,
         fixed_embedding_target=fixed_embedding_target,
         value_clipping_state=value_clipping_state,
+        checkpoint_state=checkpoint_state,
         use_checkpoints=False,
     )
 elif backbone == "MR.Q":

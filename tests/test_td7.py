@@ -3,6 +3,7 @@ import pytest
 
 from rl_blox.algorithm import td7
 from rl_blox.algorithm.td7 import create_td7_state, train_td7
+from rl_blox.blox.checkpointing import CheckpointState
 from rl_blox.logging.logger import MemoryLogger
 
 
@@ -62,7 +63,10 @@ def _batches_of_training_steps(env, episode_length, **kwargs):
     return list(zip(steps, sizes, strict=True))
 
 
-def test_start_with_maximum_number_of_assessment_episodes(pendulum_env):
+@pytest.mark.parametrize("pass_new_state", [True, False])
+def test_start_with_maximum_number_of_assessment_episodes(
+    pendulum_env, pass_new_state
+):
     batches = _batches_of_training_steps(
         pendulum_env,
         episode_length=10,
@@ -70,6 +74,7 @@ def test_start_with_maximum_number_of_assessment_episodes(pendulum_env):
         learning_starts=0,
         max_episodes_when_checkpointing=3,
         steps_before_checkpointing=0,
+        checkpoint_state=CheckpointState() if pass_new_state else None,
     )
     assert batches == [(30, 30)]
 
