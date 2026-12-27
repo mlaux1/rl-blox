@@ -66,8 +66,8 @@ def warn_if_state_not_bound(
     -----
     UserWarning
         If an argument from :data:`BACKBONE_STATE` that the backbone accepts
-        is not bound to ``train_st``. Checkpoints do not have to be bound with
-        ``use_checkpoints=False``.
+        is not bound to ``train_st``. The argument ``checkpoint`` does not have
+        to be bound with ``use_checkpoints=False``.
     """
     if not isinstance(train_st, partial):
         return
@@ -77,7 +77,7 @@ def warn_if_state_not_bound(
     if replay_buffer_passed:
         unused.append("replay_buffer")
     if not train_st.keywords.get("use_checkpoints", True):
-        unused.extend(["checkpoint", "checkpoint_state"])
+        unused.append("checkpoint")
     unbound = [
         name
         for name in BACKBONE_STATE

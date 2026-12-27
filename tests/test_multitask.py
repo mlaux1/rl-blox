@@ -179,12 +179,16 @@ def test_warn_if_state_not_bound_checks_td7_state():
         UserWarning, match="value_clipping_state, checkpoint, checkpoint_state"
     ):
         warn_if_state_not_bound(train_st, replay_buffer_passed=True)
+
+    train_st = partial(
+        train_st, value_clipping_state=object(), use_checkpoints=False
+    )
+    with pytest.warns(UserWarning, match="^checkpoint_state not bound"):
+        warn_if_state_not_bound(train_st, replay_buffer_passed=True)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         warn_if_state_not_bound(
-            partial(
-                train_st, value_clipping_state=object(), use_checkpoints=False
-            ),
+            partial(train_st, checkpoint_state=object()),
             replay_buffer_passed=True,
         )
 
